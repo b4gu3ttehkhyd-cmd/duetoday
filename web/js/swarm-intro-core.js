@@ -1,13 +1,16 @@
 /**
- * Swarm Rebuild Intro — Pure Scheduling, Theme Detection & Motion Math Engine
+ * Swarm Rebuild Intro — Pure Scheduling, Theme Detection, Scroll Choreography & Motion Math Engine
  *
  * Strictly monochrome, theme-adaptive, framework-agnostic core logic used by
  * the live landing page overlay and verified by deterministic unit tests.
+ * Replays on every page reload, rebuilds the entire landing page while smoothly
+ * scrolling down through every section, then glides back to the top hero.
  */
 
 export const SWARM_SESSION_KEY = 'duetoday_swarm_intro_seen_v1';
-export const DEFAULT_TOTAL_DURATION_MS = 3050;
-export const DEFAULT_FADE_OUT_MS = 380;
+export const DEFAULT_SHORT_DURATION_MS = 3200;
+export const DEFAULT_FULLPAGE_DURATION_MS = 5600;
+export const DEFAULT_FADE_OUT_MS = 400;
 export const MIN_CURSORS = 6;
 export const MAX_CURSORS = 10;
 
@@ -89,7 +92,9 @@ export function getMonochromePalette(scheme) {
       textFallback: '#F4F4F6',
       skipBg: 'rgba(255, 255, 255, 0.08)',
       skipBorder: 'rgba(255, 255, 255, 0.24)',
-      skipText: '#FFFFFF'
+      skipText: '#FFFFFF',
+      scrollTrack: 'rgba(255, 255, 255, 0.10)',
+      scrollThumb: 'rgba(255, 255, 255, 0.55)'
     };
   }
 
@@ -115,17 +120,21 @@ export function getMonochromePalette(scheme) {
     textFallback: '#0E0E12',
     skipBg: 'rgba(255, 255, 255, 0.86)',
     skipBorder: 'rgba(14, 14, 18, 0.20)',
-    skipText: '#0E0E12'
+    skipText: '#0E0E12',
+    scrollTrack: 'rgba(14, 14, 18, 0.08)',
+    scrollThumb: 'rgba(14, 14, 18, 0.45)'
   };
 }
 
 /**
- * Determine whether the intro should play given sessionStorage, reduced motion,
- * and URL parameters (`?autostart=1` skips; `?swarm=1` forces playback).
+ * Determine whether the intro should play.
+ * Replays on every fresh page load / reload (no sessionStorage block by default),
+ * while respecting `prefers-reduced-motion: reduce`, `?autostart=1`, and in-memory
+ * SPA guard (`alreadyPlayedThisLoad`).
  */
 export function shouldPlaySwarmIntro({
   reducedMotion = false,
-  alreadySeen = false,
+  alreadyPlayedThisLoad = false,
   search = '',
   forceReplay = false
 } = {}) {
@@ -138,11 +147,11 @@ export function shouldPlaySwarmIntro({
   if (forceReplay || params.get('swarm') === '1') {
     return true;
   }
-  return !alreadySeen;
+  return !alreadyPlayedThisLoad;
 }
 
 /**
- * Easing helpers (compositor-friendly, crisp architectural deceleration).
+ * Easing helpers (compositor-friendly, crisp architectural motion).
  */
 export function clamp01(value) {
   if (!Number.isFinite(value)) return 0;
@@ -164,10 +173,15 @@ export function easeInOutCubic(t) {
   return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
 }
 
+export function easeInOutSine(t) {
+  const u = clamp01(t);
+  return -(Math.cos(Math.PI * u) - 1) / 2;
+}
+
 /**
  * Critically/slightly under-damped spring step for smooth cursor locomotion.
  */
-export function stepSpring2D(state, targetX, targetY, dtSec, { stiffness = 210, damping = 24 } = {}) {
+export function stepSpring2D(state, targetX, targetY, dtSec, { stiffness = 240, damping = 25 } = {}) {
   const clampedDt = Math.min(Math.max(dtSec, 0.001), 0.05);
   const ax = (targetX - state.x) * stiffness - state.vx * damping;
   const ay = (targetY - state.y) * stiffness - state.vy * damping;
@@ -182,25 +196,35 @@ export function stepSpring2D(state, targetX, targetY, dtSec, { stiffness = 210, 
 }
 
 /**
- * Deduplicate and prioritize captured elements into a crisp, readable set
- * ordered by build phase: structure boxes -> media frames -> typography.
+ * Deduplicate and distribute captured elements across the ENTIRE landing page
+ * height using vertical viewport bands so every section from hero to footer
+ * gets balanced boxes, media frames, and typed headings/copy without starving
+ * lower sections or overloading the cursor pool.
  */
-export function selectSwarmTargets(candidates, { viewportWidth = 1440, viewportHeight = 900 } = {}) {
+export function selectSwarmTargets(
+  candidates,
+  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight } = {}
+) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
   const isCompact = viewportWidth < 768;
-  const maxBoxes = isCompact ? 8 : 14;
-  const maxMedia = isCompact ? 3 : 6;
-  const maxText = isCompact ? 11 : 22;
+  const safeDocHeight = Math.max(viewportHeight, documentHeight || viewportHeight);
+  const bandHeight = Math.max(520, Math.round(viewportHeight * 0.85));
+  const maxPerBandBoxes = isCompact ? 5 : 7;
+  const maxPerBandMedia = isCompact ? 2 : 2;
+  const maxPerBandText = isCompact ? 5 : 6;
+  const totalCap = isCompact ? 58 : 96;
 
-  const visible = candidates.filter((item) => {
+  const valid = candidates.filter((item) => {
     if (!item || !item.rect) return false;
     const { left, top, width, height } = item.rect;
     if (width < 14 || height < 10) return false;
     if (left + width < 0 || left > viewportWidth) return false;
-    if (top + height < -4 || top > viewportHeight + 16) return false;
-    // Exclude giant full-viewport wrappers so we don't draw a redundant screen-sized box
+    if (top + height < -4 || top > safeDocHeight + 32) return false;
     if (width >= viewportWidth * 0.98 && height >= viewportHeight * 0.94 && item.kind === 'box') {
+      return false;
+    }
+    if (item.kind === 'text' && String(item.text || '').trim().length === 0) {
       return false;
     }
     return true;
@@ -224,35 +248,56 @@ export function selectSwarmTargets(candidates, { viewportWidth = 1440, viewportH
     return out;
   };
 
-  const sortReadingOrder = (a, b) => {
+  const sortPriorityOrder = (a, b) => {
     const prioDiff = (b.priority || 0) - (a.priority || 0);
     if (prioDiff !== 0) return prioDiff;
     if (Math.abs(a.rect.top - b.rect.top) > 18) return a.rect.top - b.rect.top;
     return a.rect.left - b.rect.left;
   };
 
-  const boxes = dedupeByRect(
-    visible.filter((c) => c.kind === 'box').sort(sortReadingOrder),
-    10
-  ).slice(0, maxBoxes);
+  // Partition into vertical bands so below-the-fold sections never get starved by hero density
+  const bands = new Map();
+  for (const item of valid) {
+    const bandIdx = Math.max(0, Math.floor(item.rect.top / bandHeight));
+    if (!bands.has(bandIdx)) {
+      bands.set(bandIdx, { box: [], media: [], text: [] });
+    }
+    bands.get(bandIdx)[item.kind]?.push(item);
+  }
 
-  const media = dedupeByRect(
-    visible.filter((c) => c.kind === 'media').sort(sortReadingOrder),
-    6
-  ).slice(0, maxMedia);
+  const selected = [];
+  const bandKeys = Array.from(bands.keys()).sort((a, b) => a - b);
+  for (const bandKey of bandKeys) {
+    const bucket = bands.get(bandKey);
+    // Give the hero (band 0) slightly more richness while staying fast enough to finish before scroll starts
+    const heroBonus = bandKey === 0 ? 1.45 : 1;
+    const boxes = dedupeByRect(bucket.box.sort(sortPriorityOrder), 8).slice(
+      0,
+      Math.round(maxPerBandBoxes * heroBonus)
+    );
+    const media = dedupeByRect(bucket.media.sort(sortPriorityOrder), 6).slice(
+      0,
+      Math.round(maxPerBandMedia * heroBonus)
+    );
+    const text = dedupeByRect(bucket.text.sort(sortPriorityOrder), 5).slice(
+      0,
+      Math.round(maxPerBandText * heroBonus)
+    );
+    selected.push(...boxes, ...media, ...text);
+    if (selected.length >= totalCap) break;
+  }
 
-  const text = dedupeByRect(
-    visible.filter((c) => c.kind === 'text' && String(c.text || '').trim().length > 0).sort(sortReadingOrder),
-    6
-  ).slice(0, maxText);
-
-  return [...boxes, ...media, ...text];
+  return selected.slice(0, totalCap);
 }
 
 /**
- * Extract faint hairline gray alignment guides from primary structural edges.
+ * Extract faint hairline gray alignment guides from structural edges.
+ * Vertical guides span the viewport; horizontal guides are placed in document Y space.
  */
-export function buildAlignmentGuides(targets, { viewportWidth = 1440, viewportHeight = 900 } = {}) {
+export function buildAlignmentGuides(
+  targets,
+  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight, scrollDownEndMs = 4000 } = {}
+) {
   const xCandidates = [];
   const yCandidates = [];
 
@@ -264,9 +309,6 @@ export function buildAlignmentGuides(targets, { viewportWidth = 1440, viewportHe
         xCandidates.push(Math.round(t.rect.left + t.rect.width));
       }
       yCandidates.push(Math.round(t.rect.top));
-      if (t.rect.height >= 48) {
-        yCandidates.push(Math.round(t.rect.top + t.rect.height));
-      }
     }
   }
 
@@ -290,8 +332,9 @@ export function buildAlignmentGuides(targets, { viewportWidth = 1440, viewportHe
       .sort((a, b) => a - b);
   };
 
+  const safeDocHeight = Math.max(viewportHeight, documentHeight || viewportHeight);
   const xs = clusterValues(xCandidates, 4, 28, 16, viewportWidth - 16);
-  const ys = clusterValues(yCandidates, 4, 34, 24, viewportHeight - 24);
+  const ys = clusterValues(yCandidates, Math.min(14, Math.max(4, Math.ceil(safeDocHeight / 420))), 160, 24, safeDocHeight - 24);
 
   const guides = [];
   xs.forEach((pos, idx) => {
@@ -299,17 +342,19 @@ export function buildAlignmentGuides(targets, { viewportWidth = 1440, viewportHe
       id: `gx-${idx}`,
       axis: 'x',
       pos,
-      startMs: 60 + idx * 75,
-      endMs: 2420 + idx * 45
+      startMs: 40 + idx * 55,
+      endMs: scrollDownEndMs + 220
     });
   });
   ys.forEach((pos, idx) => {
+    const frac = clamp01(pos / Math.max(1, safeDocHeight));
+    const startMs = Math.round(60 + frac * (scrollDownEndMs * 0.72));
     guides.push({
       id: `gy-${idx}`,
       axis: 'y',
       pos,
-      startMs: 90 + idx * 80,
-      endMs: 2460 + idx * 45
+      startMs,
+      endMs: Math.min(scrollDownEndMs + 320, startMs + 1450)
     });
   });
 
@@ -321,34 +366,157 @@ export function buildAlignmentGuides(targets, { viewportWidth = 1440, viewportHe
  */
 export function resolveCursorCount(targetCount, viewportWidth = 1440) {
   if (viewportWidth < 640) return MIN_CURSORS;
-  if (targetCount >= 22) return 8;
-  if (targetCount >= 14) return 7;
+  if (targetCount >= 55) return 9;
+  if (targetCount >= 32) return 8;
+  if (targetCount >= 16) return 7;
   return MIN_CURSORS;
 }
 
+const CRUISE_RAMP = 0.14;
+const CRUISE_RAMP_POS = CRUISE_RAMP / (2 * (1 - CRUISE_RAMP));
+
 /**
- * Assign captured DOM targets across 6-10 cursors with parallel overlapping waves
- * so the entire build finishes briskly within ~2.6s - 3.2s.
+ * C1 smooth ease-in, steady cruise, smooth ease-out curve.
+ * Peak velocity is only ~1.16x average (vs 1.57x for easeInOutSine),
+ * keeping mid-page sections centered while cursors rebuild them.
+ */
+function easeCruiseScroll(t) {
+  const u = clamp01(t);
+  if (u <= CRUISE_RAMP) {
+    return (u * u) / (2 * CRUISE_RAMP * (1 - CRUISE_RAMP));
+  }
+  if (u >= 1 - CRUISE_RAMP) {
+    const v = 1 - u;
+    return 1 - (v * v) / (2 * CRUISE_RAMP * (1 - CRUISE_RAMP));
+  }
+  return (u - CRUISE_RAMP / 2) / (1 - CRUISE_RAMP);
+}
+
+function invertCruiseScroll(ratio) {
+  const p = clamp01(ratio);
+  if (p <= CRUISE_RAMP_POS) {
+    return Math.sqrt(p * 2 * CRUISE_RAMP * (1 - CRUISE_RAMP));
+  }
+  if (p >= 1 - CRUISE_RAMP_POS) {
+    return 1 - Math.sqrt((1 - p) * 2 * CRUISE_RAMP * (1 - CRUISE_RAMP));
+  }
+  return p * (1 - CRUISE_RAMP) + CRUISE_RAMP / 2;
+}
+
+/**
+ * Compute smooth guided camera scroll position (in document pixels) at `elapsedMs`:
+ * - Phase 1 (0 -> scrollDownStartMs): stays at y = 0 while hero frames in
+ * - Phase 2 (scrollDownStartMs -> scrollDownEndMs): glides smoothly down from 0 -> maxScrollY
+ * - Phase 3 (scrollDownEndMs -> returnStartMs): brief settle at bottom/footer
+ * - Phase 4 (returnStartMs -> returnEndMs): glides smoothly back up from maxScrollY -> 0
+ * - Phase 5 (returnEndMs -> totalDurationMs): holds at y = 0 while cross-fading to live page
+ */
+export function evaluateScrollCamera(scrollTimeline, elapsedMs) {
+  const {
+    maxScrollY = 0,
+    scrollDownStartMs = 1150,
+    scrollDownEndMs = 4700,
+    returnStartMs = 4920,
+    returnEndMs = 5620
+  } = scrollTimeline || {};
+
+  if (maxScrollY <= 2) {
+    return { y: 0, phase: 'static', progress: 0 };
+  }
+
+  if (elapsedMs <= scrollDownStartMs) {
+    return { y: 0, phase: 'hero', progress: 0 };
+  }
+
+  if (elapsedMs < scrollDownEndMs) {
+    const t = clamp01((elapsedMs - scrollDownStartMs) / Math.max(1, scrollDownEndMs - scrollDownStartMs));
+    const eased = easeCruiseScroll(t);
+    return { y: maxScrollY * eased, phase: 'scrolling-down', progress: eased };
+  }
+
+  if (elapsedMs < returnStartMs) {
+    return { y: maxScrollY, phase: 'bottom-settle', progress: 1 };
+  }
+
+  if (elapsedMs < returnEndMs) {
+    const t = clamp01((elapsedMs - returnStartMs) / Math.max(1, returnEndMs - returnStartMs));
+    const eased = 1 - easeInOutCubic(t);
+    return { y: maxScrollY * eased, phase: 'returning-top', progress: eased };
+  }
+
+  return { y: 0, phase: 'returned-top', progress: 0 };
+}
+
+/**
+ * Estimate the exact time when the guided scroll camera brings document coordinate `docY`
+ * into the lower edge of the viewport (~94% down from top), so cursors start building
+ * each section the instant it enters the screen and finish right in the visual center!
+ */
+export function estimateCameraArrivalMs(docY, viewportHeight, scrollTimeline) {
+  const { maxScrollY, scrollDownStartMs, scrollDownEndMs } = scrollTimeline;
+  if (maxScrollY <= 2 || docY <= viewportHeight * 0.86) {
+    return 55;
+  }
+  const desiredCameraY = Math.max(0, Math.min(maxScrollY, docY - viewportHeight * 0.94));
+  const ratio = clamp01(desiredCameraY / Math.max(1, maxScrollY));
+  const invT = invertCruiseScroll(ratio);
+  return Math.round(scrollDownStartMs + invT * (scrollDownEndMs - scrollDownStartMs));
+}
+
+/**
+ * Assign captured full-page DOM targets across 6-10 cursors synced with the
+ * guided scroll-down timeline, then smoothly return the camera to the top.
  */
 export function buildSwarmPlan(
   targets,
   {
     viewportWidth = 1440,
     viewportHeight = 900,
+    documentHeight = viewportHeight,
     cursorCount = null,
-    totalDurationMs = DEFAULT_TOTAL_DURATION_MS
+    totalDurationMs = null
   } = {}
 ) {
-  const safeDuration = Math.max(2500, Math.min(3500, Number(totalDurationMs) || DEFAULT_TOTAL_DURATION_MS));
+  const safeDocHeight = Math.max(viewportHeight, Math.round(documentHeight || viewportHeight));
+  const maxScrollY = Math.max(0, safeDocHeight - viewportHeight);
+  const isScrollable = maxScrollY > 80;
+
+  const autoDuration = isScrollable
+    ? Math.max(5400, Math.min(6800, Math.round(4700 + (maxScrollY / Math.max(1, viewportHeight)) * 360)))
+    : DEFAULT_SHORT_DURATION_MS;
+  const safeDuration = Math.max(
+    2500,
+    Math.min(7200, Number(totalDurationMs) || autoDuration)
+  );
+
+  const fadeOutMs = DEFAULT_FADE_OUT_MS;
+  const fadeStartMs = safeDuration - fadeOutMs;
+
+  const scrollTimeline = isScrollable
+    ? {
+        maxScrollY,
+        // Hold hero ~1.15s so the full hero builds cleanly at y=0 before scrolling down
+        scrollDownStartMs: Math.round(safeDuration * 0.19),
+        scrollDownEndMs: Math.round(safeDuration * 0.78),
+        returnStartMs: Math.round(safeDuration * 0.815),
+        returnEndMs: Math.round(fadeStartMs - 55)
+      }
+    : {
+        maxScrollY: 0,
+        scrollDownStartMs: 0,
+        scrollDownEndMs: fadeStartMs - 140,
+        returnStartMs: fadeStartMs - 120,
+        returnEndMs: fadeStartMs - 40
+      };
+
   const count = Math.max(
     MIN_CURSORS,
     Math.min(MAX_CURSORS, cursorCount ?? resolveCursorCount(targets.length, viewportWidth))
   );
 
-  // Spawn cursors around the viewport perimeter so they sweep in naturally
   const cursors = Array.from({ length: count }, (_, idx) => {
     const edge = idx % 4;
-    const t = ((idx + 0.5) / count);
+    const t = (idx + 0.5) / count;
     let startX = 0;
     let startY = 0;
     if (edge === 0) {
@@ -371,46 +539,77 @@ export function buildSwarmPlan(
       startY,
       lastX: startX,
       lastY: startY,
-      availableAtMs: 55 + idx * 38,
+      availableAtMs: 28 + idx * 22,
       tasks: []
     };
   });
 
-  const boxes = targets.filter((t) => t.kind === 'box');
-  const media = targets.filter((t) => t.kind === 'media');
-  const texts = targets.filter((t) => t.kind === 'text');
-
-  // Build duration budget leaves ~450ms at the end for crisp settle & cross-fade
-  const buildCeilingMs = safeDuration - 440;
+  const buildCeilingMs = isScrollable ? scrollTimeline.returnStartMs - 30 : fadeStartMs - 80;
   const scheduledTasks = [];
 
-  const assignTask = (target, preferredMinStartMs, durationMs) => {
-    const anchorX = target.rect.left;
-    const anchorY = target.rect.top;
+  // Order targets top-to-bottom across the document; outer boxes (depth 0) always precede nested boxes/media/text
+  const kindRank = { box: 0, media: 1, text: 2 };
+  const orderedTargets = [...targets].sort((a, b) => {
+    const bandA = Math.floor(a.rect.top / 260);
+    const bandB = Math.floor(b.rect.top / 260);
+    if (bandA !== bandB) return bandA - bandB;
+    if (kindRank[a.kind] !== kindRank[b.kind]) return kindRank[a.kind] - kindRank[b.kind];
+    const depthDiff = (a.depth || 0) - (b.depth || 0);
+    if (depthDiff !== 0) return depthDiff;
+    if (Math.abs(a.rect.top - b.rect.top) > 16) return a.rect.top - b.rect.top;
+    return a.rect.left - b.rect.left;
+  });
 
-    // Pick cursor that finishes earliest + is closest spatially
+  const assignTask = (target, localOrderIdx) => {
+    const r = target.rect;
+    const isHero = r.top <= viewportHeight * 0.86;
+    const arrivalMs = estimateCameraArrivalMs(r.top, viewportHeight, scrollTimeline);
+    const depthOffset = Math.min(2, target.depth || 0) * (isHero ? 55 : 36);
+    const kindOffset =
+      target.kind === 'box'
+        ? depthOffset
+        : target.kind === 'media'
+          ? (isHero ? 75 : 46) + Math.min(1, target.depth || 0) * 24
+          : isHero
+            ? 115
+            : 68;
+    const preferredMinStartMs = Math.max(
+      40,
+      arrivalMs + kindOffset + (localOrderIdx % 3) * (isHero ? 22 : 14)
+    );
+
+    const dur =
+      target.kind === 'box'
+        ? Math.round(150 + Math.min(1, (r.width * r.height) / 160000) * 75)
+        : target.kind === 'media'
+          ? 220
+          : Math.round(Math.max(135, Math.min(280, 95 + String(target.text || '').length * 2.0)));
+
+    // Pick cursor that finishes soonest & is nearest
     let bestCursor = cursors[0];
     let bestScore = Number.POSITIVE_INFINITY;
     for (const c of cursors) {
-      const dist = Math.hypot(c.lastX - anchorX, c.lastY - anchorY);
+      const dist = Math.hypot(c.lastX - r.left, c.lastY - r.top);
       const ready = Math.max(c.availableAtMs, preferredMinStartMs);
-      const score = ready * 1.45 + dist * 0.22;
+      const score = ready * 2.2 + dist * 0.08;
       if (score < bestScore) {
         bestScore = score;
         bestCursor = c;
       }
     }
 
-    const travelMs = Math.max(120, Math.min(240, Math.round(Math.hypot(bestCursor.lastX - anchorX, bestCursor.lastY - anchorY) * 0.24)));
-    let moveStartMs = Math.max(bestCursor.availableAtMs, preferredMinStartMs - travelMs);
-    let actionStartMs = moveStartMs + travelMs;
-    let actionEndMs = actionStartMs + durationMs;
+    const travelMs = Math.max(
+      60,
+      Math.min(120, Math.round(Math.hypot(bestCursor.lastX - r.left, bestCursor.lastY - r.top) * 0.11))
+    );
+    let actionStartMs = Math.max(bestCursor.availableAtMs + travelMs, preferredMinStartMs);
+    let moveStartMs = Math.max(bestCursor.availableAtMs, actionStartMs - travelMs);
+    let actionEndMs = actionStartMs + dur;
 
     if (actionEndMs > buildCeilingMs) {
-      const overflow = actionEndMs - buildCeilingMs;
       actionEndMs = buildCeilingMs;
-      actionStartMs = Math.max(80, actionStartMs - overflow * 0.8);
-      moveStartMs = Math.max(20, actionStartMs - Math.min(travelMs, 140));
+      actionStartMs = Math.max(55, actionEndMs - Math.min(dur, 165));
+      moveStartMs = Math.max(20, actionStartMs - Math.min(travelMs, 90));
     }
 
     const task = {
@@ -420,48 +619,39 @@ export function buildSwarmPlan(
       target,
       moveStartMs: Math.round(moveStartMs),
       actionStartMs: Math.round(actionStartMs),
-      actionEndMs: Math.round(Math.max(actionStartMs + 140, actionEndMs)),
-      fadeInMs: target.kind === 'box' ? 210 : target.kind === 'media' ? 160 : 120
+      actionEndMs: Math.round(Math.max(actionStartMs + 95, actionEndMs)),
+      fadeInMs: target.kind === 'box' ? 150 : target.kind === 'media' ? 120 : 80
     };
 
     bestCursor.tasks.push(task);
-    bestCursor.availableAtMs = task.actionEndMs + 35;
-    bestCursor.lastX = target.kind === 'box' || target.kind === 'media'
-      ? target.rect.left + target.rect.width
-      : target.rect.left + Math.min(target.rect.width, 180);
-    bestCursor.lastY = target.kind === 'box' || target.kind === 'media'
-      ? target.rect.top + target.rect.height
-      : target.rect.top + target.rect.height * 0.55;
+    bestCursor.availableAtMs = task.actionEndMs + 14;
+    bestCursor.lastX =
+      target.kind === 'text'
+        ? r.left + Math.min(r.width, 160)
+        : r.left + r.width;
+    bestCursor.lastY =
+      target.kind === 'text'
+        ? r.top + r.height * 0.55
+        : r.top + r.height;
 
     scheduledTasks.push(task);
   };
 
-  // Wave 1: Structural boxes & cards (start immediately in parallel)
-  boxes.forEach((box, idx) => {
-    const areaFactor = Math.min(1, (box.rect.width * box.rect.height) / 140000);
-    const dur = Math.round(330 + areaFactor * 220);
-    assignTask(box, 90 + idx * 55, dur);
-  });
+  orderedTargets.forEach((target, idx) => assignTask(target, idx));
 
-  // Wave 2: Media / image frames (overlap with boxes)
-  media.forEach((item, idx) => {
-    assignTask(item, 420 + idx * 120, 480);
+  const guides = buildAlignmentGuides(targets, {
+    viewportWidth,
+    viewportHeight,
+    documentHeight: safeDocHeight,
+    scrollDownEndMs: scrollTimeline.scrollDownEndMs
   });
-
-  // Wave 3: Text & headings (type quickly once containers are framed)
-  texts.forEach((item, idx) => {
-    const charLen = String(item.text || '').length;
-    const dur = Math.round(Math.max(260, Math.min(680, 190 + charLen * 5.2)));
-    assignTask(item, 680 + idx * 65, dur);
-  });
-
-  // Ensure every cursor has at least one visible hover/align gesture even on sparse pages
-  const guides = buildAlignmentGuides(targets, { viewportWidth, viewportHeight });
 
   return {
     totalDurationMs: safeDuration,
-    fadeStartMs: safeDuration - DEFAULT_FADE_OUT_MS,
-    fadeOutMs: DEFAULT_FADE_OUT_MS,
+    fadeStartMs,
+    fadeOutMs,
+    documentHeight: safeDocHeight,
+    scrollTimeline,
     cursors: cursors.map(({ id, name, startX, startY, tasks }) => ({
       id,
       name,
@@ -475,15 +665,16 @@ export function buildSwarmPlan(
 }
 
 /**
- * Compute live cursor pose (x, y, mode: 'pointer' | 'crosshair' | 'ibeam', activeTask, opacity)
- * at elapsed time `elapsedMs`.
+ * Compute live cursor pose in document coordinates (x, y, mode, opacity) at `elapsedMs`.
  */
-export function evaluateCursorPose(cursor, elapsedMs, fadeStartMs) {
+export function evaluateCursorPose(cursor, elapsedMs, fadeStartMs, returnStartMs = null) {
   const tasks = cursor.tasks;
+  const cursorExitStart = returnStartMs !== null ? returnStartMs + 120 : fadeStartMs - 240;
+  const cursorExitDuration = 280;
+
   if (!tasks || tasks.length === 0) {
-    // Subtle idle patrol for unused cursor so all spawned cursors feel alive
     const drift = easeOutCubic(clamp01(elapsedMs / 1800));
-    const fade = elapsedMs > fadeStartMs - 260 ? 1 - clamp01((elapsedMs - (fadeStartMs - 260)) / 260) : 1;
+    const fade = elapsedMs > cursorExitStart ? 1 - clamp01((elapsedMs - cursorExitStart) / cursorExitDuration) : 1;
     return {
       x: cursor.startX + (cursor.startX < 0 ? 110 : cursor.startX > 1000 ? -110 : 30) * drift,
       y: cursor.startY + (cursor.startY < 0 ? 90 : cursor.startY > 700 ? -90 : 24) * drift,
@@ -559,7 +750,6 @@ export function evaluateCursorPose(cursor, elapsedMs, fadeStartMs) {
           mode = 'pointer';
         }
       } else {
-        // Text typing: I-beam glides smoothly along the typing frontier
         const typeP = easeOutCubic(p);
         const lines = Math.max(1, Math.round(r.height / Math.max(14, (task.target.fontSize || 15) * 1.35)));
         const lineFloat = typeP * lines;
@@ -574,7 +764,6 @@ export function evaluateCursorPose(cursor, elapsedMs, fadeStartMs) {
       break;
     }
 
-    // Past this task -> carry final position forward
     x = task.kind === 'text'
       ? r.left + Math.min(r.width, 160)
       : r.left + r.width;
@@ -584,12 +773,11 @@ export function evaluateCursorPose(cursor, elapsedMs, fadeStartMs) {
     mode = 'pointer';
   }
 
-  const exitStart = fadeStartMs - 240;
   let opacity = 1;
   if (elapsedMs < 90) {
     opacity = clamp01(elapsedMs / 90);
-  } else if (elapsedMs > exitStart) {
-    opacity = 1 - clamp01((elapsedMs - exitStart) / 240);
+  } else if (elapsedMs > cursorExitStart) {
+    opacity = 1 - clamp01((elapsedMs - cursorExitStart) / cursorExitDuration);
   }
 
   return { x, y, mode, opacity, activeTask };

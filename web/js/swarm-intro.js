@@ -1,22 +1,27 @@
 /**
- * DueToday — Minimal Monochrome "Swarm Rebuild" Landing Page Intro Overlay
+ * DueToday — Minimal Monochrome "Swarm Rebuild" Pixel-Accurate Full-Page Landing Intro
  *
- * Plays once per browser session when a visitor first lands on the landing page,
- * walking visible above-the-fold DOM elements, rebuilding them in parallel with
- * 6–10 theme-adaptive monochrome cursors (crosshair box drags + W × H badges,
- * top-to-bottom media sweeps, I-beam rapid character typing + blinking caret,
- * hairline gray alignment guides), and smoothly fading out to reveal the live
- * interactive page.
+ * Replays on every page reload:
+ * 1. Clones the real rendered landing page DOM 1:1 into a compositor-accelerated camera world
+ *    so every gradient, card rim, icon, badge, typography scale, and layout spacing matches the
+ *    real page down to the pixel.
+ * 2. Hides cloned structural boxes, media, and headings/copy, then spawns 6–10 theme-adaptive
+ *    monochrome cursors (light/dark) that drag monochrome wireframes + live W × H badges,
+ *    sweep real media top-to-bottom, and type real headings character-by-character before
+ *    revealing the exact live element.
+ * 3. Smoothly scrolls down the entire landing page while rebuilding every section from topbar
+ *    to footer, then glides smoothly back up to the top hero and cross-fades seamlessly into
+ *    the live interactive page with zero visual jump.
  */
 
 import {
-  DEFAULT_TOTAL_DURATION_MS,
-  SWARM_SESSION_KEY,
   buildSwarmPlan,
   clamp01,
   detectColorScheme,
   easeOutCubic,
+  estimateCameraArrivalMs,
   evaluateCursorPose,
+  evaluateScrollCamera,
   getMonochromePalette,
   selectSwarmTargets,
   shouldPlaySwarmIntro,
@@ -26,6 +31,7 @@ import {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 let activeCleanup = null;
+let hasPlayedThisPageLoad = false;
 
 function isDarkModeActive() {
   if (typeof document === 'undefined' || typeof window === 'undefined') return true;
@@ -59,24 +65,6 @@ function prefersReducedMotionNow() {
   }
 }
 
-function readSessionSeen(storageKey) {
-  try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(storageKey) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeSessionSeen(storageKey) {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(storageKey, '1');
-    }
-  } catch {
-    // Ignore storage restriction
-  }
-}
-
 function resolvePageBackground(palette) {
   try {
     const bodyBg = window.getComputedStyle(document.body).backgroundColor;
@@ -107,29 +95,91 @@ function readDirectOrCompactText(node) {
   return raw.length > 220 ? `${raw.slice(0, 217)}…` : raw;
 }
 
-function walkVisibleDomTargets(rootEl) {
-  if (!rootEl || typeof window === 'undefined') return [];
+/**
+ * Create a sanitized, 1:1 visual clone of `targetRoot`'s children so the overlay
+ * renders the exact real landing page styling (Liquid Glass rims, shadows, SVG icons,
+ * colored course dots, badges, typography, spacing) without duplicating IDs or interactive focus.
+ */
+function buildSanitizedPageClone(targetRoot) {
+  const cloneHost = document.createElement('div');
+  cloneHost.className = 'swarm-page-clone';
+  cloneHost.setAttribute('aria-hidden', 'true');
+
+  const clonedTree = targetRoot.cloneNode(true);
+  while (clonedTree.firstChild) {
+    cloneHost.appendChild(clonedTree.firstChild);
+  }
+
+  cloneHost.querySelectorAll('.landing-nav-panel, .mobile-sticky-cta, .skip-link, script, noscript').forEach((n) => {
+    n.remove();
+  });
+
+  const allNodes = cloneHost.querySelectorAll('*');
+  for (let i = 0; i < allNodes.length; i += 1) {
+    const n = allNodes[i];
+    if (n.hasAttribute('id')) n.removeAttribute('id');
+    if (n.hasAttribute('tabindex')) n.setAttribute('tabindex', '-1');
+    if (n.classList?.contains('sr-pending')) {
+      n.classList.remove('sr-pending');
+    }
+    if (n.classList?.contains('scroll-reveal')) {
+      n.style.opacity = '';
+      n.style.transform = '';
+    }
+  }
+
+  return cloneHost;
+}
+
+function computeBoxDepth(node, boxNodeSet) {
+  let depth = 0;
+  let cur = node.parentElement;
+  while (cur) {
+    if (boxNodeSet.has(cur)) depth += 1;
+    cur = cur.parentElement;
+  }
+  return depth;
+}
+
+function walkClonedPageTargets(cloneHost, worldEl) {
+  if (!cloneHost || !worldEl || typeof window === 'undefined') {
+    return { targets: [], documentHeight: 800, fallbackNodes: [] };
+  }
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
+  const worldRect = worldEl.getBoundingClientRect();
+  const cloneRect = cloneHost.getBoundingClientRect();
+  const documentHeight = Math.max(
+    vh,
+    Math.ceil(cloneRect.height),
+    Math.ceil(cloneHost.scrollHeight)
+  );
+
   const candidates = [];
   let seq = 0;
 
   const pushCandidate = (node, kind, priority, extra = {}) => {
     const r = node.getBoundingClientRect();
-    if (r.width < 12 || r.height < 10) return;
-    if (r.bottom <= 0 || r.top >= vh + 12 || r.right <= 0 || r.left >= vw) return;
-    const cs = window.getComputedStyle(node);
-    if (!isElementVisible(node, cs)) return;
+    if (r.width < 14 || r.height < 10) return null;
+    const docLeft = r.left - worldRect.left;
+    const docTop = r.top - worldRect.top;
+    if (docLeft + r.width <= 0 || docLeft >= vw) return null;
+    if (docTop + r.height <= 0 || docTop >= documentHeight + 24) return null;
 
-    candidates.push({
+    const cs = window.getComputedStyle(node);
+    if (!isElementVisible(node, cs)) return null;
+
+    const item = {
       id: `sw-${kind}-${seq++}`,
       kind,
       priority,
+      depth: 0,
+      domNode: node,
       rect: {
-        left: Math.round(r.left),
-        top: Math.round(r.top),
-        width: Math.round(r.width),
-        height: Math.round(r.height)
+        left: docLeft,
+        top: docTop,
+        width: r.width,
+        height: r.height
       },
       borderRadius: cs.borderRadius || '0px',
       backgroundColor: cs.backgroundColor || 'transparent',
@@ -138,92 +188,158 @@ function walkVisibleDomTargets(rootEl) {
       fontFamily: cs.fontFamily || 'inherit',
       fontSize: parseFloat(cs.fontSize) || 15,
       fontWeight: cs.fontWeight || '500',
+      fontStyle: cs.fontStyle || 'normal',
       lineHeight: cs.lineHeight || '1.35',
       letterSpacing: cs.letterSpacing || 'normal',
       textAlign: cs.textAlign || 'left',
+      textTransform: cs.textTransform || 'none',
       color: cs.color || '',
+      paddingTop: cs.paddingTop || '0px',
+      paddingRight: cs.paddingRight || '0px',
+      paddingBottom: cs.paddingBottom || '0px',
+      paddingLeft: cs.paddingLeft || '0px',
       ...extra
-    });
+    };
+    candidates.push(item);
+    return item;
   };
 
-  // 1. Structural boxes, cards, sections, primary buttons
   const boxSelectors = [
-    '.landing-topbar',
-    '.hero-card',
-    '.hero-preview-window',
-    '.hero-mini-pulse',
-    '.hero-mini-item',
-    '.hero-mini-ai',
-    '.hero-trust-strip',
-    '.hero-trust-item',
-    '.hero-btn-primary',
-    '.hero-btn-secondary',
-    '.landing-nav-actions .btn',
-    '.feature-card',
-    '.card'
+    { sel: '.landing-topbar', prio: 100 },
+    { sel: '.info-callout', prio: 96 },
+    { sel: '.hero-card', prio: 100 },
+    { sel: '.hero-preview-window', prio: 95 },
+    { sel: '.hero-mini-pulse', prio: 88 },
+    { sel: '.hero-mini-item', prio: 84 },
+    { sel: '.hero-mini-ai', prio: 84 },
+    { sel: '.hero-btn-primary', prio: 93 },
+    { sel: '.hero-btn-secondary', prio: 90 },
+    { sel: '.landing-nav-actions .btn', prio: 89 },
+    { sel: '.hero-trust-strip', prio: 92 },
+    { sel: '.feature-card', prio: 96 },
+    { sel: '.feature-lead-preview', prio: 90 },
+    { sel: '.showcase-card', prio: 97 },
+    { sel: '.showcase-node', prio: 89 },
+    { sel: '.workflow-step', prio: 94 },
+    { sel: '.canvas-step-row', prio: 94 },
+    { sel: '.trust-banner', prio: 95 },
+    { sel: '.platform-card', prio: 96 },
+    { sel: '.proof-col', prio: 95 },
+    { sel: '.feedback-placeholder-box', prio: 88 },
+    { sel: '.faq-item', prio: 93 },
+    { sel: '.closing-cta-card', prio: 98 },
+    { sel: '.site-footer', prio: 96 }
   ];
+
   const seenNodes = new Set();
-  for (const sel of boxSelectors) {
-    const nodes = rootEl.querySelectorAll(sel);
+  const boxNodeSet = new Set();
+  const boxCandidates = [];
+
+  for (const { sel, prio } of boxSelectors) {
+    const nodes = cloneHost.querySelectorAll(sel);
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (seenNodes.has(node)) continue;
       seenNodes.add(node);
-      const prio =
-        sel === '.hero-card' || sel === '.landing-topbar'
-          ? 100
-          : sel === '.hero-preview-window' || sel === '.hero-btn-primary'
-            ? 94
-            : sel === '.hero-mini-pulse' || sel === '.hero-btn-secondary'
-              ? 88
-              : 74;
-      const isButton = node.tagName === 'BUTTON' || node.classList.contains('btn');
-      const buttonLabel = isButton ? readDirectOrCompactText(node) : '';
-      pushCandidate(node, 'box', prio, { buttonLabel });
+      const item = pushCandidate(node, 'box', prio);
+      if (item) {
+        boxNodeSet.add(node);
+        boxCandidates.push(item);
+      }
     }
   }
 
-  // 2. Images & prominent SVG visual frames
-  const mediaNodes = rootEl.querySelectorAll('img, picture, .brand-icon, .hero-mini-bar, .platform-icon-box');
+  for (const item of boxCandidates) {
+    item.depth = computeBoxDepth(item.domNode, boxNodeSet);
+  }
+
+  const mediaNodes = cloneHost.querySelectorAll('img, picture, .brand-icon, .platform-icon-box, .hero-mini-bar');
   for (let i = 0; i < mediaNodes.length; i += 1) {
     const node = mediaNodes[i];
     if (seenNodes.has(node)) continue;
     seenNodes.add(node);
     const isImg = node.tagName === 'IMG';
-    pushCandidate(node, 'media', isImg ? 96 : 82, {
-      src: isImg ? node.currentSrc || node.getAttribute('src') || '' : '',
-      alt: isImg ? node.getAttribute('alt') || '' : ''
+    const item = pushCandidate(node, 'media', isImg ? 96 : 88, {
+      src: isImg ? node.currentSrc || node.getAttribute('src') || '' : ''
     });
-  }
-
-  // 3. Headings, paragraphs, nav links, key labels
-  const textSelectors = [
-    { sel: 'h1, .hero-headline', prio: 100 },
-    { sel: '.hero-subtitle', prio: 95 },
-    { sel: '.brand-name', prio: 93 },
-    { sel: '.hero-mini-item-copy strong', prio: 91 },
-    { sel: '.hero-mini-stat strong', prio: 89 },
-    { sel: '.landing-nav-link-label', prio: 86 },
-    { sel: 'h2, h3', prio: 84 },
-    { sel: '.hero-trust-label', prio: 81 },
-    { sel: '.hero-eligibility-note', prio: 76 },
-    { sel: 'p', prio: 64 }
-  ];
-
-  for (const { sel, prio } of textSelectors) {
-    const nodes = rootEl.querySelectorAll(sel);
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      if (seenNodes.has(node)) continue;
-      if (node.closest('.landing-nav-panel, .skip-link, .sr-only, noscript')) continue;
-      const text = readDirectOrCompactText(node);
-      if (!text || text.length < 2) continue;
-      seenNodes.add(node);
-      pushCandidate(node, 'text', prio, { text });
+    if (item) {
+      item.depth = computeBoxDepth(node, boxNodeSet);
     }
   }
 
-  return selectSwarmTargets(candidates, { viewportWidth: vw, viewportHeight: vh });
+  const textSelectors = [
+    { sel: 'h1, .hero-headline', prio: 100 },
+    { sel: '.hero-subtitle', prio: 96 },
+    { sel: 'h2, .heading-lg', prio: 97 },
+    { sel: '.section-intro-desc', prio: 92 },
+    { sel: '.brand-name', prio: 93 },
+    { sel: 'h3, .heading-md', prio: 93 },
+    { sel: '.closing-cta-heading', prio: 96 },
+    { sel: '.closing-cta-desc', prio: 90 },
+    { sel: '.hero-mini-item-copy strong', prio: 89 },
+    { sel: '.hero-mini-stat strong', prio: 87 },
+    { sel: '.landing-nav-link-label', prio: 85 },
+    { sel: '.faq-summary > span:first-child', prio: 89 },
+    { sel: '.canvas-path-chip', prio: 86 },
+    { sel: '.hero-eligibility-note', prio: 80 },
+    { sel: '.feature-card p, .workflow-step p, .canvas-step-body p, .faq-answer', prio: 78 }
+  ];
+
+  for (const { sel, prio } of textSelectors) {
+    const nodes = cloneHost.querySelectorAll(sel);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (seenNodes.has(node)) continue;
+      if (node.closest('.sr-only')) continue;
+      if (node.querySelector('button, svg, img')) continue;
+      const text = readDirectOrCompactText(node);
+      if (!text || text.length < 2) continue;
+      seenNodes.add(node);
+      const item = pushCandidate(node, 'text', prio, { text });
+      if (item) {
+        item.depth = computeBoxDepth(node, boxNodeSet);
+      }
+    }
+  }
+
+  const targets = selectSwarmTargets(candidates, {
+    viewportWidth: vw,
+    viewportHeight: vh,
+    documentHeight
+  });
+
+  const selectedDomSet = new Set(targets.map((t) => t.domNode));
+  const isCoveredBySelectedBox = (node) => {
+    let cur = node;
+    while (cur && cur !== cloneHost) {
+      if (selectedDomSet.has(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+  const containsSelectedNode = (node) => {
+    for (const selNode of selectedDomSet) {
+      if (node.contains(selNode)) return true;
+    }
+    return false;
+  };
+
+  const fallbackNodes = [];
+  const blockCandidates = cloneHost.querySelectorAll(
+    '.landing-topbar, .info-callout, .hero-card, .hero-install-row, .hero-eligibility-note, .hero-trust-strip, .section-intro, .section-intro-desc, .section-eyebrow, .feature-card, .showcase-card, .workflow-step, .canvas-step-row, .trust-banner, .platform-card, .proof-col, .faq-item, .closing-cta-card, .site-footer'
+  );
+  for (let i = 0; i < blockCandidates.length; i += 1) {
+    const node = blockCandidates[i];
+    if (isCoveredBySelectedBox(node) || containsSelectedNode(node)) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10) continue;
+    fallbackNodes.push({
+      domNode: node,
+      docTop: r.top - worldRect.top
+    });
+  }
+
+  return { targets, documentHeight, fallbackNodes };
 }
 
 function createSvgNode(tag, attrs = {}) {
@@ -234,12 +350,6 @@ function createSvgNode(tag, attrs = {}) {
   return node;
 }
 
-/**
- * Builds crisp monochrome SVG cursor glyphs:
- * - pointer: classic architectural arrow with 1px contrasting outline
- * - crosshair: precision CAD/design crosshair for dragging rectangles
- * - ibeam: text editing I-beam for rapid typing
- */
 function buildCursorSvg(mode, palette) {
   const svg = createSvgNode('svg', {
     viewBox: '0 0 24 24',
@@ -292,7 +402,6 @@ function buildCursorSvg(mode, palette) {
     return svg;
   }
 
-  // Pointer arrow (solid fill + crisp 1px contrasting outline)
   svg.appendChild(
     createSvgNode('path', {
       d: 'M4.5 3.2 L4.5 18.8 L8.9 14.7 L12.2 21.1 L14.6 19.9 L11.4 13.6 L17.4 13.6 Z',
@@ -306,15 +415,10 @@ function buildCursorSvg(mode, palette) {
   return svg;
 }
 
-/**
- * Starts the minimal monochrome Swarm Rebuild intro overlay over `targetRoot`.
- * Returns a cancel/cleanup function or `null` if skipped (reduced motion / already seen).
- */
 export function startLandingSwarmIntro(
   targetRoot,
   {
-    storageKey = SWARM_SESSION_KEY,
-    durationMs = DEFAULT_TOTAL_DURATION_MS,
+    durationMs = null,
     forceReplay = false,
     onComplete = null
   } = {}
@@ -329,20 +433,17 @@ export function startLandingSwarmIntro(
   }
 
   const reducedMotion = prefersReducedMotionNow();
-  const alreadySeen = readSessionSeen(storageKey);
   const search = window.location?.search || '';
 
-  if (!shouldPlaySwarmIntro({ reducedMotion, alreadySeen, search, forceReplay })) {
+  if (!shouldPlaySwarmIntro({ reducedMotion, alreadyPlayedThisLoad: hasPlayedThisPageLoad, search, forceReplay })) {
     if (typeof onComplete === 'function') onComplete({ skipped: true });
     return null;
   }
 
-  // Capture visible DOM targets BEFORE hiding the real page underneath
-  const targets = walkVisibleDomTargets(targetRoot);
-  if (!targets.length) {
-    writeSessionSeen(storageKey);
-    if (typeof onComplete === 'function') onComplete({ skipped: true });
-    return null;
+  try {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  } catch {
+    window.scrollTo(0, 0);
   }
 
   const scheme = isDarkModeActive() ? 'dark' : 'light';
@@ -351,21 +452,13 @@ export function startLandingSwarmIntro(
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
 
-  const plan = buildSwarmPlan(targets, {
-    viewportWidth: vw,
-    viewportHeight: vh,
-    totalDurationMs: durationMs
-  });
-
-  // Mark session seen immediately so back-navigation or reload won't replay
-  writeSessionSeen(storageKey);
-
-  // Build single fixed overlay layer
   const overlay = document.createElement('div');
   overlay.className = `swarm-intro-overlay is-${scheme}`;
   overlay.setAttribute('data-testid', 'swarm-intro-overlay');
   overlay.setAttribute('data-swarm-theme', scheme);
   overlay.setAttribute('data-swarm-state', 'playing');
+  overlay.setAttribute('data-swarm-phase', 'hero');
+  overlay.setAttribute('data-swarm-scroll-y', '0');
   overlay.setAttribute('role', 'presentation');
   overlay.style.backgroundColor = bgColor;
   overlay.style.setProperty('--swarm-bg', bgColor);
@@ -382,62 +475,110 @@ export function startLandingSwarmIntro(
   overlay.style.setProperty('--swarm-skip-bg', palette.skipBg);
   overlay.style.setProperty('--swarm-skip-border', palette.skipBorder);
   overlay.style.setProperty('--swarm-skip-text', palette.skipText);
+  overlay.style.setProperty('--swarm-scroll-track', palette.scrollTrack);
+  overlay.style.setProperty('--swarm-scroll-thumb', palette.scrollThumb);
 
   const stage = document.createElement('div');
   stage.className = 'swarm-intro-stage';
   stage.setAttribute('aria-hidden', 'true');
   overlay.appendChild(stage);
 
-  // 1. Hairline gray alignment guides
+  const world = document.createElement('div');
+  world.className = 'swarm-camera-world';
+  stage.appendChild(world);
+
+  const cloneHost = buildSanitizedPageClone(targetRoot);
+  world.appendChild(cloneHost);
+
+  const overlayLayer = document.createElement('div');
+  overlayLayer.className = 'swarm-overlay-layer';
+  world.appendChild(overlayLayer);
+
+  const prevBodyOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  targetRoot.classList.add('swarm-underlay-hidden');
+  document.body.appendChild(overlay);
+
+  const { targets, documentHeight, fallbackNodes } = walkClonedPageTargets(cloneHost, world);
+  if (!targets.length) {
+    document.body.style.overflow = prevBodyOverflow;
+    targetRoot.classList.remove('swarm-underlay-hidden');
+    overlay.remove();
+    hasPlayedThisPageLoad = true;
+    if (typeof onComplete === 'function') onComplete({ skipped: true });
+    return null;
+  }
+
+  hasPlayedThisPageLoad = true;
+
+  const plan = buildSwarmPlan(targets, {
+    viewportWidth: vw,
+    viewportHeight: vh,
+    documentHeight,
+    totalDurationMs: durationMs
+  });
+
+  world.style.height = `${plan.documentHeight}px`;
+  overlay.setAttribute('data-swarm-max-scroll-y', String(Math.round(plan.scrollTimeline.maxScrollY)));
+
+  const fallbackViews = fallbackNodes.map((fb) => {
+    fb.domNode.style.opacity = '0';
+    return {
+      domNode: fb.domNode,
+      revealAtMs: estimateCameraArrivalMs(fb.docTop, vh, plan.scrollTimeline) + 25,
+      done: false
+    };
+  });
+
+  let scrollThumbEl = null;
+  if (plan.scrollTimeline.maxScrollY > 40) {
+    const scrollRail = document.createElement('div');
+    scrollRail.className = 'swarm-scroll-rail';
+    scrollThumbEl = document.createElement('div');
+    scrollThumbEl.className = 'swarm-scroll-thumb';
+    const thumbFrac = Math.max(0.08, Math.min(0.45, vh / plan.documentHeight));
+    scrollThumbEl.style.height = `${Math.round(thumbFrac * 100)}%`;
+    scrollRail.appendChild(scrollThumbEl);
+    stage.appendChild(scrollRail);
+  }
+
   const guideNodes = plan.guides.map((g) => {
     const el = document.createElement('div');
     el.className = `swarm-guide swarm-guide-${g.axis}`;
     if (g.axis === 'x') {
       el.style.left = `${g.pos}px`;
+      stage.appendChild(el);
     } else {
       el.style.top = `${g.pos}px`;
+      overlayLayer.appendChild(el);
     }
-    stage.appendChild(el);
     return { guide: g, el };
   });
 
-  // 2. Task proxy layers (boxes, media frames, typed text blocks)
   const taskViews = plan.tasks.map((task) => {
     const r = task.target.rect;
+    const domNode = task.target.domNode;
 
     if (task.kind === 'box') {
+      if (domNode) {
+        domNode.style.opacity = '0';
+      }
+
       const boxEl = document.createElement('div');
       boxEl.className = 'swarm-box';
-      boxEl.style.left = `${r.left}px`;
-      boxEl.style.top = `${r.top}px`;
+      boxEl.style.left = `${r.left.toFixed(1)}px`;
+      boxEl.style.top = `${r.top.toFixed(1)}px`;
       boxEl.style.width = '0px';
       boxEl.style.height = '0px';
       boxEl.style.borderRadius = task.target.borderRadius || '0px';
 
-      const fillEl = document.createElement('div');
-      fillEl.className = 'swarm-box-fill';
-      fillEl.style.borderRadius = task.target.borderRadius || '0px';
-      const hasRealBg =
-        task.target.backgroundColor &&
-        task.target.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-        task.target.backgroundColor !== 'transparent';
-      fillEl.style.backgroundColor = hasRealBg ? task.target.backgroundColor : palette.boxFill;
-      if (task.target.borderWidth && task.target.borderWidth !== '0px') {
-        fillEl.style.border = `${task.target.borderWidth} solid ${palette.boxStroke}`;
-      }
-      if (task.target.buttonLabel) {
-        const labelEl = document.createElement('span');
-        labelEl.className = 'swarm-box-btn-label';
-        labelEl.textContent = task.target.buttonLabel;
-        labelEl.style.fontFamily = task.target.fontFamily;
-        labelEl.style.fontSize = `${task.target.fontSize}px`;
-        labelEl.style.fontWeight = task.target.fontWeight;
-        labelEl.style.color = task.target.color || palette.textFallback;
-        fillEl.appendChild(labelEl);
-      }
-      boxEl.appendChild(fillEl);
+      const tintEl = document.createElement('div');
+      tintEl.className = 'swarm-box-fill';
+      tintEl.style.borderRadius = task.target.borderRadius || '0px';
+      tintEl.style.backgroundColor = palette.boxFill;
+      tintEl.style.opacity = '1';
+      boxEl.appendChild(tintEl);
 
-      // Four monochrome corner handles
       for (const corner of ['tl', 'tr', 'bl', 'br']) {
         const h = document.createElement('span');
         h.className = `swarm-handle swarm-handle-${corner}`;
@@ -449,33 +590,23 @@ export function startLandingSwarmIntro(
       sizeBadge.textContent = '0 × 0';
       boxEl.appendChild(sizeBadge);
 
-      stage.appendChild(boxEl);
-      return { task, el: boxEl, fillEl, sizeBadge };
+      overlayLayer.appendChild(boxEl);
+      return { task, domNode, el: boxEl, tintEl, sizeBadge, settled: false };
     }
 
     if (task.kind === 'media') {
+      if (domNode) {
+        domNode.style.opacity = '0';
+        domNode.style.clipPath = 'inset(0 0 100% 0)';
+      }
+
       const frameEl = document.createElement('div');
       frameEl.className = 'swarm-media';
-      frameEl.style.left = `${r.left}px`;
-      frameEl.style.top = `${r.top}px`;
+      frameEl.style.left = `${r.left.toFixed(1)}px`;
+      frameEl.style.top = `${r.top.toFixed(1)}px`;
       frameEl.style.width = '0px';
       frameEl.style.height = '0px';
       frameEl.style.borderRadius = task.target.borderRadius || '6px';
-
-      const contentEl = document.createElement('div');
-      contentEl.className = 'swarm-media-reveal';
-      contentEl.style.borderRadius = task.target.borderRadius || '6px';
-      if (task.target.src) {
-        const img = document.createElement('img');
-        img.src = task.target.src;
-        img.alt = '';
-        img.className = 'swarm-media-img';
-        img.referrerPolicy = 'no-referrer';
-        contentEl.appendChild(img);
-      } else {
-        contentEl.classList.add('is-abstract');
-      }
-      frameEl.appendChild(contentEl);
 
       const scanLine = document.createElement('div');
       scanLine.className = 'swarm-media-scan';
@@ -486,24 +617,38 @@ export function startLandingSwarmIntro(
       sizeBadge.textContent = '0 × 0';
       frameEl.appendChild(sizeBadge);
 
-      stage.appendChild(frameEl);
-      return { task, el: frameEl, contentEl, scanLine, sizeBadge };
+      overlayLayer.appendChild(frameEl);
+      return { task, domNode, el: frameEl, scanLine, sizeBadge, settled: false };
     }
 
-    // Text / heading typing block
+    if (domNode) {
+      domNode.style.visibility = 'hidden';
+    }
+
     const textWrap = document.createElement('div');
     textWrap.className = 'swarm-text-block';
-    textWrap.style.left = `${r.left}px`;
-    textWrap.style.top = `${r.top}px`;
-    textWrap.style.width = `${Math.max(r.width + 6, 40)}px`;
-    textWrap.style.minHeight = `${r.height}px`;
+    textWrap.style.left = `${r.left.toFixed(1)}px`;
+    textWrap.style.top = `${r.top.toFixed(1)}px`;
+    textWrap.style.width = `${Math.ceil(r.width) + 4}px`;
+    textWrap.style.minHeight = `${Math.ceil(r.height)}px`;
+    textWrap.style.boxSizing = 'border-box';
+    textWrap.style.paddingTop = task.target.paddingTop;
+    textWrap.style.paddingRight = task.target.paddingRight;
+    textWrap.style.paddingBottom = task.target.paddingBottom;
+    textWrap.style.paddingLeft = task.target.paddingLeft;
     textWrap.style.fontFamily = task.target.fontFamily;
     textWrap.style.fontSize = `${task.target.fontSize}px`;
     textWrap.style.fontWeight = task.target.fontWeight;
+    textWrap.style.fontStyle = task.target.fontStyle;
     textWrap.style.lineHeight = task.target.lineHeight;
     textWrap.style.letterSpacing = task.target.letterSpacing;
     textWrap.style.textAlign = task.target.textAlign;
-    textWrap.style.color = palette.textFallback;
+    textWrap.style.textTransform = task.target.textTransform;
+    const hasRealColor =
+      task.target.color &&
+      task.target.color !== 'rgba(0, 0, 0, 0)' &&
+      task.target.color !== 'transparent';
+    textWrap.style.color = hasRealColor ? task.target.color : palette.textFallback;
 
     const spanEl = document.createElement('span');
     spanEl.className = 'swarm-text-content';
@@ -512,11 +657,10 @@ export function startLandingSwarmIntro(
     textWrap.appendChild(spanEl);
     textWrap.appendChild(caretEl);
 
-    stage.appendChild(textWrap);
-    return { task, el: textWrap, spanEl, caretEl, lastLen: -1 };
+    overlayLayer.appendChild(textWrap);
+    return { task, domNode, el: textWrap, spanEl, caretEl, lastLen: -1, settled: false };
   });
 
-  // 3. Spawn 6-10 monochrome cursors with name-tag pills
   const cursorViews = plan.cursors.map((cursor) => {
     const wrap = document.createElement('div');
     wrap.className = 'swarm-cursor';
@@ -543,7 +687,7 @@ export function startLandingSwarmIntro(
 
     wrap.appendChild(glyphHost);
     wrap.appendChild(pill);
-    stage.appendChild(wrap);
+    overlayLayer.appendChild(wrap);
 
     return {
       cursor,
@@ -554,7 +698,6 @@ export function startLandingSwarmIntro(
     };
   });
 
-  // 4. Subtle monochrome Skip button in bottom-right corner
   const skipBtn = document.createElement('button');
   skipBtn.type = 'button';
   skipBtn.className = 'swarm-skip-btn';
@@ -562,17 +705,23 @@ export function startLandingSwarmIntro(
   skipBtn.innerHTML = '<span>Skip</span><kbd class="swarm-skip-kbd">Esc</kbd>';
   overlay.appendChild(skipBtn);
 
-  // Hide real page underneath without affecting layout geometry
-  targetRoot.classList.add('swarm-underlay-hidden');
-  document.body.appendChild(overlay);
-
   let rafId = 0;
   let safetyTimer = 0;
   let fadeTimer = 0;
   let finished = false;
   let fading = false;
-  let startTs = 0;
+  let elapsedMs = 0;
   let lastTs = 0;
+
+  const restoreScrollAndUnderlay = () => {
+    document.body.style.overflow = prevBodyOverflow;
+    targetRoot.classList.remove('swarm-underlay-hidden');
+    try {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  };
 
   const revealRealPageAndTeardown = ({ immediate = false } = {}) => {
     if (finished) return;
@@ -584,7 +733,7 @@ export function startLandingSwarmIntro(
       if (safetyTimer) clearTimeout(safetyTimer);
       if (fadeTimer) clearTimeout(fadeTimer);
       window.removeEventListener('keydown', onKeyDown);
-      targetRoot.classList.remove('swarm-underlay-hidden');
+      restoreScrollAndUnderlay();
       overlay.setAttribute('data-swarm-state', 'done');
       overlay.style.pointerEvents = 'none';
       overlay.remove();
@@ -594,7 +743,7 @@ export function startLandingSwarmIntro(
     }
 
     fading = true;
-    targetRoot.classList.remove('swarm-underlay-hidden');
+    restoreScrollAndUnderlay();
     overlay.setAttribute('data-swarm-state', 'fading');
     overlay.style.pointerEvents = 'none';
     overlay.classList.add('is-fading-out');
@@ -626,33 +775,50 @@ export function startLandingSwarmIntro(
 
   const renderFrame = (ts) => {
     if (finished) return;
-    if (!startTs) {
-      startTs = ts;
-      lastTs = ts;
+    let deltaMs = 0;
+    if (lastTs) {
+      // Clamp per-frame delta so initial WebGL/font stalls never skip the hero build phase
+      deltaMs = Math.min(48, Math.max(0, ts - lastTs));
+      elapsedMs += deltaMs;
     }
-    const elapsedMs = ts - startTs;
-    const dtSec = Math.max(0.001, (ts - lastTs) / 1000);
     lastTs = ts;
+    const dtSec = Math.max(0.001, (deltaMs || 16) / 1000);
 
-    // 1. Hairline alignment guides slide in & retract
-    for (let i = 0; i < guideNodes.length; i += 1) {
-      const { guide, el } = guideNodes[i];
-      if (elapsedMs < guide.startMs) {
-        el.style.opacity = '0';
-      } else if (elapsedMs <= guide.endMs) {
-        const enterP = easeOutCubic((elapsedMs - guide.startMs) / 260);
-        const exitP = elapsedMs > guide.endMs - 260 ? 1 - clamp01((elapsedMs - (guide.endMs - 260)) / 260) : 1;
-        el.style.opacity = String((enterP * exitP).toFixed(3));
-        el.style.transform = guide.axis === 'x' ? `scaleY(${enterP.toFixed(3)})` : `scaleX(${enterP.toFixed(3)})`;
-      } else {
-        el.style.opacity = '0';
+    const camera = evaluateScrollCamera(plan.scrollTimeline, elapsedMs);
+    world.style.transform = `translate3d(0, ${(-camera.y).toFixed(1)}px, 0)`;
+    overlay.setAttribute('data-swarm-phase', camera.phase);
+    overlay.setAttribute('data-swarm-scroll-y', String(Math.round(camera.y)));
+    if (scrollThumbEl && plan.scrollTimeline.maxScrollY > 0) {
+      const travelPct = camera.progress * (100 - parseFloat(scrollThumbEl.style.height || '16'));
+      scrollThumbEl.style.top = `${travelPct.toFixed(2)}%`;
+    }
+
+    for (let i = 0; i < fallbackViews.length; i += 1) {
+      const fb = fallbackViews[i];
+      if (fb.done) continue;
+      if (elapsedMs >= fb.revealAtMs) {
+        const p = easeOutCubic(clamp01((elapsedMs - fb.revealAtMs) / 220));
+        fb.domNode.style.opacity = String(p.toFixed(3));
+        if (p >= 1) fb.done = true;
       }
     }
 
-    // 2. Tasks (boxes, media sweeps, character-by-character typing)
+    for (let i = 0; i < guideNodes.length; i += 1) {
+      const { guide, el } = guideNodes[i];
+      if (elapsedMs < guide.startMs || elapsedMs > guide.endMs) {
+        el.style.opacity = '0';
+      } else {
+        const enterP = easeOutCubic((elapsedMs - guide.startMs) / 240);
+        const exitP = elapsedMs > guide.endMs - 240 ? 1 - clamp01((elapsedMs - (guide.endMs - 240)) / 240) : 1;
+        el.style.opacity = String((enterP * exitP).toFixed(3));
+        el.style.transform = guide.axis === 'x' ? `scaleY(${enterP.toFixed(3)})` : `scaleX(${enterP.toFixed(3)})`;
+      }
+    }
+
     for (let i = 0; i < taskViews.length; i += 1) {
       const view = taskViews[i];
-      const { task } = view;
+      if (view.settled) continue;
+      const { task, domNode } = view;
       const r = task.target.rect;
 
       if (elapsedMs < task.actionStartMs) {
@@ -668,7 +834,6 @@ export function startLandingSwarmIntro(
         const dragP = easeOutCubic(rawP);
         const curW = Math.max(2, Math.round(r.width * dragP));
         const curH = Math.max(2, Math.round(r.height * dragP));
-        view.el.style.opacity = '1';
         view.el.style.width = `${curW}px`;
         view.el.style.height = `${curH}px`;
         view.sizeBadge.textContent = `${curW} × ${curH}`;
@@ -676,60 +841,91 @@ export function startLandingSwarmIntro(
         const doneElapsed = elapsedMs - task.actionEndMs;
         if (doneElapsed >= 0) {
           const fillP = easeOutCubic(clamp01(doneElapsed / task.fadeInMs));
-          view.fillEl.style.opacity = String(fillP.toFixed(3));
-          view.el.classList.add('is-settled');
-          view.sizeBadge.style.opacity = String(Math.max(0, 1 - fillP * 1.4).toFixed(3));
+          if (domNode) {
+            domNode.style.opacity = String(fillP.toFixed(3));
+          }
+          const draftFade = Math.max(0, 1 - fillP * 1.25);
+          view.el.style.opacity = String(draftFade.toFixed(3));
+          view.sizeBadge.style.opacity = String(Math.max(0, 1 - fillP * 1.6).toFixed(3));
+          if (fillP >= 1) {
+            if (domNode) domNode.style.opacity = '1';
+            view.el.style.opacity = '0';
+            view.settled = true;
+          }
         } else {
-          view.fillEl.style.opacity = '0';
+          view.el.style.opacity = '1';
           view.sizeBadge.style.opacity = '1';
         }
       } else if (task.kind === 'media') {
-        view.el.style.opacity = '1';
         if (rawP < 0.52) {
           const dragP = easeOutCubic(rawP / 0.52);
           const curW = Math.max(2, Math.round(r.width * dragP));
           const curH = Math.max(2, Math.round(r.height * dragP));
+          view.el.style.opacity = '1';
           view.el.style.width = `${curW}px`;
           view.el.style.height = `${curH}px`;
           view.sizeBadge.textContent = `${curW} × ${curH}`;
           view.sizeBadge.style.opacity = '1';
-          view.contentEl.style.clipPath = 'inset(0 0 100% 0)';
           view.scanLine.style.opacity = '0';
+          if (domNode) {
+            domNode.style.opacity = '0';
+            domNode.style.clipPath = 'inset(0 0 100% 0)';
+          }
         } else {
           const sweepP = easeOutCubic((rawP - 0.52) / 0.48);
-          view.el.style.width = `${r.width}px`;
-          view.el.style.height = `${r.height}px`;
+          view.el.style.width = `${Math.round(r.width)}px`;
+          view.el.style.height = `${Math.round(r.height)}px`;
           view.sizeBadge.style.opacity = String(Math.max(0, 1 - sweepP * 2.2).toFixed(3));
           const remainPct = Math.max(0, Math.round((1 - sweepP) * 100));
-          view.contentEl.style.clipPath = `inset(0 0 ${remainPct}% 0)`;
+          if (domNode) {
+            domNode.style.opacity = '1';
+            domNode.style.clipPath = remainPct > 0 ? `inset(0 0 ${remainPct}% 0)` : '';
+          }
           view.scanLine.style.opacity = sweepP < 0.98 ? '1' : '0';
           view.scanLine.style.transform = `translate3d(0, ${Math.round(r.height * sweepP)}px, 0)`;
-          if (sweepP >= 0.98) {
-            view.el.classList.add('is-settled');
+          view.el.style.opacity = String(Math.max(0, 1 - Math.max(0, (sweepP - 0.72) / 0.28)).toFixed(3));
+          if (sweepP >= 0.99) {
+            if (domNode) {
+              domNode.style.opacity = '1';
+              domNode.style.clipPath = '';
+            }
+            view.el.style.opacity = '0';
+            view.settled = true;
           }
         }
       } else {
-        // Rapid character-by-character typing with blinking caret
         const fullText = task.target.text || '';
         const typeP = easeOutCubic(rawP);
         const charCount = Math.min(fullText.length, Math.max(1, Math.ceil(fullText.length * typeP)));
-        view.el.style.opacity = '1';
-        if (charCount !== view.lastLen) {
-          view.lastLen = charCount;
-          view.spanEl.textContent = fullText.slice(0, charCount);
+        if (elapsedMs <= task.actionEndMs + 45) {
+          view.el.style.opacity = '1';
+          if (charCount !== view.lastLen) {
+            view.lastLen = charCount;
+            view.spanEl.textContent = fullText.slice(0, charCount);
+          }
+          view.caretEl.style.opacity = '1';
+        } else {
+          if (domNode) {
+            domNode.style.visibility = 'visible';
+          }
+          view.el.style.opacity = '0';
+          view.caretEl.style.opacity = '0';
+          view.settled = true;
         }
-        const isTyping = elapsedMs >= task.actionStartMs && elapsedMs <= task.actionEndMs + 40;
-        view.caretEl.style.opacity = isTyping ? '1' : '0';
       }
     }
 
-    // 3. Smooth spring-driven monochrome cursors
     for (let i = 0; i < cursorViews.length; i += 1) {
       const cv = cursorViews[i];
-      const pose = evaluateCursorPose(cv.cursor, elapsedMs, plan.fadeStartMs);
+      const pose = evaluateCursorPose(
+        cv.cursor,
+        elapsedMs,
+        plan.fadeStartMs,
+        plan.scrollTimeline.returnStartMs
+      );
       cv.spring = stepSpring2D(cv.spring, pose.x, pose.y, dtSec, {
-        stiffness: 240,
-        damping: 25
+        stiffness: 260,
+        damping: 26
       });
       cv.el.style.transform = `translate3d(${cv.spring.x.toFixed(1)}px, ${cv.spring.y.toFixed(1)}px, 0)`;
       cv.el.style.opacity = String(pose.opacity.toFixed(3));
@@ -754,10 +950,9 @@ export function startLandingSwarmIntro(
 
   rafId = requestAnimationFrame(renderFrame);
 
-  // Hard safety ceiling guarantees the real page is ALWAYS revealed even if rAF is throttled
   safetyTimer = window.setTimeout(() => {
     revealRealPageAndTeardown({ immediate: false });
-  }, plan.totalDurationMs + 250);
+  }, plan.totalDurationMs + 4500);
 
   const cleanup = () => {
     revealRealPageAndTeardown({ immediate: true });

@@ -14060,6 +14060,76 @@ body:not(.no-webgl) #app-root .switch.on {
   overflow: hidden;
 }
 
+.swarm-camera-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.swarm-page-clone {
+  position: relative;
+  width: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.swarm-page-clone *,
+.swarm-page-clone *::before,
+.swarm-page-clone *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+.swarm-page-clone .landing-topbar,
+.swarm-page-clone .faq-intro,
+.swarm-page-clone .canvas-setup-intro {
+  position: relative !important;
+  top: auto !important;
+}
+
+.swarm-page-clone .faq-split .section-intro {
+  text-align: left;
+  align-items: flex-start;
+}
+
+.swarm-page-clone .sr-pending {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.swarm-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.swarm-scroll-rail {
+  position: fixed;
+  top: 18px;
+  bottom: 18px;
+  right: 6px;
+  width: 2px;
+  border-radius: 999px;
+  background-color: var(--swarm-scroll-track, rgba(128, 128, 128, 0.10));
+  pointer-events: none;
+  z-index: 30;
+}
+
+.swarm-scroll-thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: 999px;
+  background-color: var(--swarm-scroll-thumb, rgba(128, 128, 128, 0.5));
+  will-change: top;
+}
+
 /* Faint hairline gray alignment ruler guides */
 .swarm-guide {
   position: absolute;
