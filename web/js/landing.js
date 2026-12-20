@@ -7,6 +7,7 @@ import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
+import { runPageMorphTransition } from './motion-effects.js?v=1';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;
@@ -693,7 +694,7 @@ export function renderLandingHub({
         {
           type: 'button',
           className: 'btn btn-sm landing-subpage-back-btn',
-          onClick: () => navigateLandingPage(null)
+          onClick: (e) => navigateLandingPage(null, e)
         },
         icon('back', 16),
         'Back to home'
@@ -710,9 +711,9 @@ export function renderLandingHub({
     } else if (pageId === 'canvas-walkthrough') {
       bodyNodes = [
         renderCanvasWalkthroughSection({
-          onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
-          onOpenTerms: () => navigateLandingPage('terms-of-use'),
-          onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
+          onOpenPrivacy: (e) => navigateLandingPage('privacy-policy', e),
+          onOpenTerms: (e) => navigateLandingPage('terms-of-use', e),
+          onOpenAccessibility: (e) => navigateLandingPage('terms-accessibility', e)
         })
       ];
     } else if (pageId === 'canvas-token-guide') {
@@ -747,12 +748,12 @@ export function renderLandingHub({
           actions: [
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('canvas-walkthrough') },
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: (e) => navigateLandingPage('canvas-walkthrough', e) },
               'Open 4-Step Walkthrough'
             ),
             el(
               'button',
-              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('canvas-shared-devices') },
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: (e) => navigateLandingPage('canvas-shared-devices', e) },
               'Using a Shared Computer?'
             )
           ]
@@ -795,7 +796,7 @@ export function renderLandingHub({
             ),
             el(
               'button',
-              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('privacy-data-control') },
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: (e) => navigateLandingPage('privacy-data-control', e) },
               'Review Data & Device Storage'
             )
           ]
@@ -973,12 +974,12 @@ export function renderLandingHub({
           actions: [
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('privacy-policy') },
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: (e) => navigateLandingPage('privacy-policy', e) },
               'Read Privacy Policy'
             ),
             el(
               'button',
-              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('privacy-account-deletion') },
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: (e) => navigateLandingPage('privacy-account-deletion', e) },
               'How Delete Anytime Works'
             )
           ]
@@ -1016,12 +1017,12 @@ export function renderLandingHub({
           actions: [
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('privacy-policy') },
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: (e) => navigateLandingPage('privacy-policy', e) },
               'Read Full Privacy Policy'
             ),
             el(
               'button',
-              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('faq-support') },
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: (e) => navigateLandingPage('faq-support', e) },
               'Contact Support'
             )
           ]
@@ -1037,8 +1038,8 @@ export function renderLandingHub({
             mode: 'page',
             headingId: 'landing-terms-title',
             subtitleId: 'landing-terms-subtitle',
-            onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
-            onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
+            onOpenPrivacy: (e) => navigateLandingPage('privacy-policy', e),
+            onOpenAccessibility: (e) => navigateLandingPage('terms-accessibility', e)
           })
         )
       ];
@@ -1053,8 +1054,8 @@ export function renderLandingHub({
             mode: 'page',
             headingId: 'landing-accessibility-title',
             subtitleId: 'landing-accessibility-subtitle',
-            onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
-            onOpenTerms: () => navigateLandingPage('terms-of-use'),
+            onOpenPrivacy: (e) => navigateLandingPage('privacy-policy', e),
+            onOpenTerms: (e) => navigateLandingPage('terms-of-use', e),
             onOpenFeedback
           })
         )
@@ -1091,12 +1092,12 @@ export function renderLandingHub({
           actions: [
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('terms-of-use') },
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: (e) => navigateLandingPage('terms-of-use', e) },
               'Read Full Terms of Use'
             ),
             el(
               'button',
-              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('terms-accessibility') },
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: (e) => navigateLandingPage('terms-accessibility', e) },
               'Accessibility Statement'
             )
           ]
@@ -1112,9 +1113,9 @@ export function renderLandingHub({
         apkFilename,
         appVersion,
         onOpenFeedback,
-        onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
-        onOpenTerms: () => navigateLandingPage('terms-of-use'),
-        onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
+        onOpenPrivacy: (e) => navigateLandingPage('privacy-policy', e),
+        onOpenTerms: (e) => navigateLandingPage('terms-of-use', e),
+        onOpenAccessibility: (e) => navigateLandingPage('terms-accessibility', e)
       })
     ];
   };
@@ -1135,27 +1136,13 @@ export function renderLandingHub({
     return VALID_LANDING_PAGES.has(resolved) ? resolved : null;
   }
 
-  function navigateLandingPage(pageId) {
+  function navigateLandingPage(pageId, triggerElOrEvent = null, { preferBrandIcon = false } = {}) {
     const validPage = resolveLandingPageId(pageId);
     const prevPage = activeLandingPage;
-    setOpenDropdown(null);
-    setMobileMenuOpen(false);
 
     if (validPage === prevPage) {
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-      }
-      return;
-    }
-
-    const isReturningHome = validPage === null;
-    activeLandingPage = validPage;
-    syncNavActiveState();
-
-    if (!mainEl) {
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }
+      setOpenDropdown(null);
+      setMobileMenuOpen(false);
       return;
     }
 
@@ -1170,51 +1157,23 @@ export function renderLandingHub({
       pageEnterCleanupTimer = null;
     }
 
-    const applyPageSwap = (animateEnter) => {
-      if (token !== navTransitionToken || !mainEl) return;
+    const applyPageSwap = () => {
+      if (token !== navTransitionToken) return;
+      setOpenDropdown(null);
+      setMobileMenuOpen(false);
+      activeLandingPage = validPage;
+      syncNavActiveState();
+      if (!mainEl) return;
       clearPageTransitionClasses();
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
       mainEl.focus({ preventScroll: true });
-
-      if (animateEnter) {
-        const enterClass = isReturningHome ? 'is-page-entering-back' : 'is-page-entering-forward';
-        const startEnter = () => {
-          if (token !== navTransitionToken || !mainEl) return;
-          mainEl.classList.add(enterClass);
-          const finishEnter = () => {
-            if (token !== navTransitionToken || !mainEl) return;
-            mainEl.classList.remove(enterClass);
-            if (pageEnterCleanupTimer !== null) {
-              clearTimeout(pageEnterCleanupTimer);
-              pageEnterCleanupTimer = null;
-            }
-          };
-          mainEl.addEventListener('animationend', finishEnter, { once: true });
-          pageEnterCleanupTimer = setTimeout(finishEnter, 440);
-        };
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(startEnter);
-        } else {
-          startEnter();
-        }
-      }
     };
 
-    if (prefersReducedMotion()) {
-      applyPageSwap(false);
-      return;
-    }
-
-    clearPageTransitionClasses();
-    mainEl.classList.add(isReturningHome ? 'is-page-exiting-back' : 'is-page-exiting-forward');
-    pageExitTimer = setTimeout(() => {
-      pageExitTimer = null;
-      applyPageSwap(true);
-    }, 155);
+    runPageMorphTransition(triggerElOrEvent, applyPageSwap, { preferBrandIcon });
   }
 
   navLinksEl = el(
@@ -1248,12 +1207,12 @@ export function renderLandingHub({
             const isTouchOrMobile = !isDesktopNav() || lastPointerType === 'touch';
             if (isTouchOrMobile) {
               if (openDropdownId === item.id) {
-                navigateLandingPage(item.defaultPageId || item.id);
+                navigateLandingPage(item.defaultPageId || item.id, e);
               } else {
                 setOpenDropdown(item.id);
               }
             } else {
-              navigateLandingPage(item.defaultPageId || item.id);
+              navigateLandingPage(item.defaultPageId || item.id, e);
             }
           }
         },
@@ -1270,7 +1229,7 @@ export function renderLandingHub({
             onClick: (e) => {
               e.preventDefault();
               e.stopPropagation();
-              navigateLandingPage(opt.pageId);
+              navigateLandingPage(opt.pageId, e);
             }
           },
           el('span', { className: 'landing-nav-option-icon', 'aria-hidden': 'true' }, icon(opt.iconName, 17)),
@@ -1389,7 +1348,7 @@ export function renderLandingHub({
             onClick: (e) => {
               if (activeLandingPage) {
                 e.preventDefault();
-                navigateLandingPage(null);
+                navigateLandingPage(null, e, { preferBrandIcon: true });
               }
             }
           },

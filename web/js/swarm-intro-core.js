@@ -8,6 +8,9 @@
  */
 
 export const SWARM_SESSION_KEY = 'duetoday_swarm_intro_seen_v1';
+export const SWARM_HARD_RELOAD_INTENT_KEY = 'duetoday_hard_reload_intent_v1';
+export const SWARM_HAD_SW_KEY = 'duetoday_had_sw_v1';
+export const DEFAULT_QUICK_RELOAD_DURATION_MS = 1650;
 export const DEFAULT_SHORT_DURATION_MS = 3200;
 export const DEFAULT_FULLPAGE_DURATION_MS = 5600;
 export const DEFAULT_FADE_OUT_MS = 400;
@@ -127,27 +130,150 @@ export function getMonochromePalette(scheme) {
 }
 
 /**
- * Determine whether the intro should play.
- * Replays on every fresh page load / reload (no sessionStorage block by default),
- * while respecting `prefers-reduced-motion: reduce`, `?autostart=1`, and in-memory
- * SPA guard (`alreadyPlayedThisLoad`).
+ * Distinguish a hard reload (cache-bypassing reload such as Cmd/Ctrl+Shift+R,
+ * Ctrl/Shift+F5, Shift+Reload button, or Empty Cache & Hard Reload) from a normal
+ * reload as reliably as modern browsers allow:
+ *   1. Captured hard-reload keyboard shortcut right before unload
+ *   2. Service Worker controller bypass (W3C spec: Shift+Reload sets controller = null)
+ *   3. Navigation + same-origin static asset transfer sizes showing full cache bypass
+ *      (no memory/disk cache hits and no 304 revalidations)
  */
-export function shouldPlaySwarmIntro({
+export function detectHardReloadFromSignals({
+  navType = 'navigate',
+  hadHardReloadShortcut = false,
+  hadSwControllerPreviously = false,
+  hasSwControllerNow = false,
+  docTransferSize = null,
+  docEncodedBodySize = null,
+  docResponseStatus = null,
+  staticResources = []
+} = {}) {
+  if (navType !== 'reload') return false;
+
+  // Signal 1: Explicit hard-reload keyboard shortcut captured prior to reload
+  if (hadHardReloadShortcut) return true;
+
+  // Signal 2: W3C Service Worker bypass — controller existed before reload, bypassed now
+  if (hadSwControllerPreviously && !hasSwControllerNow) return true;
+
+  // Signal 3: Document + static subresource cache-bypass check
+  const docWasCachedOr304 =
+    docResponseStatus === 304 ||
+    (typeof docTransferSize === 'number' && docTransferSize === 0) ||
+    (typeof docTransferSize === 'number' &&
+      typeof docEncodedBodySize === 'number' &&
+      docEncodedBodySize > 0 &&
+      docTransferSize < docEncodedBodySize * 0.75);
+
+  if (docWasCachedOr304) return false;
+
+  const sampled = Array.isArray(staticResources)
+    ? staticResources.filter(
+        (r) =>
+          r &&
+          (typeof r.transferSize === 'number' || typeof r.decodedBodySize === 'number')
+      )
+    : [];
+
+  if (sampled.length < 2) {
+    return false;
+  }
+
+  let fullNetworkCount = 0;
+  for (const res of sampled) {
+    const transfer = Number(res.transferSize ?? -1);
+    const encoded = Number(res.encodedBodySize ?? 0);
+    const decoded = Number(res.decodedBodySize ?? 0);
+    const status = Number(res.responseStatus ?? 0);
+
+    // Any memory/disk cache hit or 304 revalidation means this was a normal reload
+    if (status === 304) return false;
+    if (transfer === 0 && (decoded > 0 || encoded > 0)) return false;
+    if (transfer > 0 && encoded > 0 && transfer < encoded * 0.75) return false;
+
+    if (transfer > 0 && (encoded === 0 || transfer >= encoded * 0.85)) {
+      fullNetworkCount += 1;
+    }
+  }
+
+  return fullNetworkCount === sampled.length;
+}
+
+/**
+ * Resolve which intro animation mode should run on page load:
+ * - 'full'  -> long whole-screen Swarm Rebuild animation (hard reload or fresh first visit)
+ * - 'short' -> brief, buttery first-screen-only Swarm Rebuild in place with zero scrolling (normal reload)
+ * - 'none'  -> skip straight to live page (prefers-reduced-motion, ?autostart=1, ?skipIntro=1, back_forward, already played)
+ */
+export function resolveSwarmIntroMode({
   reducedMotion = false,
   alreadyPlayedThisLoad = false,
   search = '',
-  forceReplay = false
+  forceReplay = false,
+  navType = 'navigate',
+  hadHardReloadShortcut = false,
+  hadSwControllerPreviously = false,
+  hasSwControllerNow = false,
+  docTransferSize = null,
+  docEncodedBodySize = null,
+  docResponseStatus = null,
+  staticResources = [],
+  seenSessionIntro = false
 } = {}) {
-  if (reducedMotion) return false;
+  if (reducedMotion) return 'none';
 
   const params = new URLSearchParams(String(search || '').replace(/^\?/, ''));
-  if (params.get('autostart') === '1' || params.get('skipIntro') === '1') {
-    return false;
+  if (!forceReplay && (params.get('autostart') === '1' || params.get('skipIntro') === '1')) {
+    return 'none';
   }
-  if (forceReplay || params.get('swarm') === '1') {
-    return true;
+
+  const introParam = (params.get('intro') || '').trim().toLowerCase();
+  const forceByQuery = params.get('swarm') === '1';
+
+  if (alreadyPlayedThisLoad && !forceReplay && !forceByQuery) {
+    return 'none';
   }
-  return !alreadyPlayedThisLoad;
+
+  if (introParam === 'full' || params.get('hardReload') === '1' || forceByQuery) {
+    return 'full';
+  }
+  if (introParam === 'short') {
+    return 'short';
+  }
+
+  if (navType === 'back_forward' && !forceReplay) {
+    return 'none';
+  }
+
+  if (navType === 'reload') {
+    const isHard = detectHardReloadFromSignals({
+      navType,
+      hadHardReloadShortcut,
+      hadSwControllerPreviously,
+      hasSwControllerNow,
+      docTransferSize,
+      docEncodedBodySize,
+      docResponseStatus,
+      staticResources
+    });
+    return isHard ? 'full' : 'short';
+  }
+
+  if (forceReplay) {
+    return 'full';
+  }
+
+  return seenSessionIntro ? 'short' : 'full';
+}
+
+/**
+ * Determine whether the intro should play.
+ * Replays on every fresh page load / reload (full on hard reload, short on normal reload),
+ * while respecting `prefers-reduced-motion: reduce`, `?autostart=1`, and in-memory
+ * SPA guard (`alreadyPlayedThisLoad`).
+ */
+export function shouldPlaySwarmIntro(options = {}) {
+  return resolveSwarmIntroMode(options) !== 'none';
 }
 
 /**
@@ -203,24 +329,32 @@ export function stepSpring2D(state, targetX, targetY, dtSec, { stiffness = 240, 
  */
 export function selectSwarmTargets(
   candidates,
-  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight } = {}
+  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight, mode = 'full', viewportTop = 0 } = {}
 ) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
   const isCompact = viewportWidth < 768;
-  const safeDocHeight = Math.max(viewportHeight, documentHeight || viewportHeight);
+  const isShortMode = mode === 'short';
+  const originY = isShortMode ? Math.max(0, Math.round(viewportTop || 0)) : 0;
+  const safeDocHeight = isShortMode
+    ? originY + viewportHeight
+    : Math.max(viewportHeight, documentHeight || viewportHeight);
   const bandHeight = Math.max(520, Math.round(viewportHeight * 0.85));
-  const maxPerBandBoxes = isCompact ? 5 : 7;
+  const maxPerBandBoxes = isShortMode ? (isCompact ? 4 : 6) : isCompact ? 5 : 7;
   const maxPerBandMedia = isCompact ? 2 : 2;
-  const maxPerBandText = isCompact ? 5 : 6;
-  const totalCap = isCompact ? 58 : 96;
+  const maxPerBandText = isShortMode ? (isCompact ? 4 : 6) : isCompact ? 5 : 6;
+  const totalCap = isShortMode ? (isCompact ? 12 : 18) : isCompact ? 58 : 96;
 
   const valid = candidates.filter((item) => {
     if (!item || !item.rect) return false;
     const { left, top, width, height } = item.rect;
     if (width < 14 || height < 10) return false;
     if (left + width < 0 || left > viewportWidth) return false;
-    if (top + height < -4 || top > safeDocHeight + 32) return false;
+    if (isShortMode) {
+      if (top + height < originY + 4 || top >= originY + viewportHeight - 12) return false;
+    } else if (top + height < -4 || top > safeDocHeight + 32) {
+      return false;
+    }
     if (width >= viewportWidth * 0.98 && height >= viewportHeight * 0.94 && item.kind === 'box') {
       return false;
     }
@@ -258,7 +392,7 @@ export function selectSwarmTargets(
   // Partition into vertical bands so below-the-fold sections never get starved by hero density
   const bands = new Map();
   for (const item of valid) {
-    const bandIdx = Math.max(0, Math.floor(item.rect.top / bandHeight));
+    const bandIdx = Math.max(0, Math.floor((item.rect.top - originY) / bandHeight));
     if (!bands.has(bandIdx)) {
       bands.set(bandIdx, { box: [], media: [], text: [] });
     }
@@ -296,7 +430,7 @@ export function selectSwarmTargets(
  */
 export function buildAlignmentGuides(
   targets,
-  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight, scrollDownEndMs = 4000 } = {}
+  { viewportWidth = 1440, viewportHeight = 900, documentHeight = viewportHeight, scrollDownEndMs = 4000, viewportTop = 0, mode = 'full' } = {}
 ) {
   const xCandidates = [];
   const yCandidates = [];
@@ -332,9 +466,17 @@ export function buildAlignmentGuides(
       .sort((a, b) => a - b);
   };
 
-  const safeDocHeight = Math.max(viewportHeight, documentHeight || viewportHeight);
+  const isShortMode = mode === 'short';
+  const originY = isShortMode ? Math.max(0, Math.round(viewportTop || 0)) : 0;
+  const spanHeight = isShortMode ? viewportHeight : Math.max(viewportHeight, documentHeight || viewportHeight);
   const xs = clusterValues(xCandidates, 4, 28, 16, viewportWidth - 16);
-  const ys = clusterValues(yCandidates, Math.min(14, Math.max(4, Math.ceil(safeDocHeight / 420))), 160, 24, safeDocHeight - 24);
+  const ys = clusterValues(
+    yCandidates,
+    isShortMode ? 4 : Math.min(14, Math.max(4, Math.ceil(spanHeight / 420))),
+    isShortMode ? 120 : 160,
+    originY + 24,
+    originY + spanHeight - 24
+  );
 
   const guides = [];
   xs.forEach((pos, idx) => {
@@ -347,14 +489,14 @@ export function buildAlignmentGuides(
     });
   });
   ys.forEach((pos, idx) => {
-    const frac = clamp01(pos / Math.max(1, safeDocHeight));
+    const frac = clamp01((pos - originY) / Math.max(1, spanHeight));
     const startMs = Math.round(60 + frac * (scrollDownEndMs * 0.72));
     guides.push({
       id: `gy-${idx}`,
       axis: 'y',
       pos,
       startMs,
-      endMs: Math.min(scrollDownEndMs + 320, startMs + 1450)
+      endMs: Math.min(scrollDownEndMs + 320, startMs + (isShortMode ? 820 : 1450))
     });
   });
 
@@ -474,22 +616,32 @@ export function buildSwarmPlan(
     viewportHeight = 900,
     documentHeight = viewportHeight,
     cursorCount = null,
-    totalDurationMs = null
+    totalDurationMs = null,
+    mode = 'full',
+    viewportTop = 0
   } = {}
 ) {
-  const safeDocHeight = Math.max(viewportHeight, Math.round(documentHeight || viewportHeight));
-  const maxScrollY = Math.max(0, safeDocHeight - viewportHeight);
-  const isScrollable = maxScrollY > 80;
+  const isShortMode = mode === 'short';
+  const originY = isShortMode ? Math.max(0, Math.round(viewportTop || 0)) : 0;
+  const safeDocHeight = Math.max(
+    originY + viewportHeight,
+    Math.round(documentHeight || originY + viewportHeight)
+  );
+  const maxScrollY = isShortMode ? 0 : Math.max(0, safeDocHeight - viewportHeight);
+  const isScrollable = !isShortMode && maxScrollY > 80;
 
-  const autoDuration = isScrollable
-    ? Math.max(5400, Math.min(6800, Math.round(4700 + (maxScrollY / Math.max(1, viewportHeight)) * 360)))
-    : DEFAULT_SHORT_DURATION_MS;
+  const autoDuration = isShortMode
+    ? DEFAULT_QUICK_RELOAD_DURATION_MS
+    : isScrollable
+      ? Math.max(5400, Math.min(6800, Math.round(4700 + (maxScrollY / Math.max(1, viewportHeight)) * 360)))
+      : DEFAULT_SHORT_DURATION_MS;
+  const minAllowedDuration = isShortMode ? 1200 : 2500;
   const safeDuration = Math.max(
-    2500,
+    minAllowedDuration,
     Math.min(7200, Number(totalDurationMs) || autoDuration)
   );
 
-  const fadeOutMs = DEFAULT_FADE_OUT_MS;
+  const fadeOutMs = isShortMode ? 340 : DEFAULT_FADE_OUT_MS;
   const fadeStartMs = safeDuration - fadeOutMs;
 
   const scrollTimeline = isScrollable
@@ -504,9 +656,9 @@ export function buildSwarmPlan(
     : {
         maxScrollY: 0,
         scrollDownStartMs: 0,
-        scrollDownEndMs: fadeStartMs - 140,
-        returnStartMs: fadeStartMs - 120,
-        returnEndMs: fadeStartMs - 40
+        scrollDownEndMs: fadeStartMs - 110,
+        returnStartMs: fadeStartMs - 90,
+        returnEndMs: fadeStartMs - 30
       };
 
   const count = Math.max(
@@ -521,16 +673,16 @@ export function buildSwarmPlan(
     let startY = 0;
     if (edge === 0) {
       startX = Math.round(viewportWidth * (0.12 + 0.76 * t));
-      startY = -28;
+      startY = originY - 28;
     } else if (edge === 1) {
       startX = viewportWidth + 28;
-      startY = Math.round(viewportHeight * (0.14 + 0.72 * t));
+      startY = Math.round(originY + viewportHeight * (0.14 + 0.72 * t));
     } else if (edge === 2) {
       startX = Math.round(viewportWidth * (0.14 + 0.72 * t));
-      startY = viewportHeight + 28;
+      startY = originY + viewportHeight + 28;
     } else {
       startX = -28;
-      startY = Math.round(viewportHeight * (0.14 + 0.72 * t));
+      startY = Math.round(originY + viewportHeight * (0.14 + 0.72 * t));
     }
     return {
       id: idx,
@@ -539,12 +691,12 @@ export function buildSwarmPlan(
       startY,
       lastX: startX,
       lastY: startY,
-      availableAtMs: 28 + idx * 22,
+      availableAtMs: isShortMode ? 16 + idx * 14 : 28 + idx * 22,
       tasks: []
     };
   });
 
-  const buildCeilingMs = isScrollable ? scrollTimeline.returnStartMs - 30 : fadeStartMs - 80;
+  const buildCeilingMs = isScrollable ? scrollTimeline.returnStartMs - 30 : fadeStartMs - 65;
   const scheduledTasks = [];
 
   // Order targets top-to-bottom across the document; outer boxes (depth 0) always precede nested boxes/media/text
@@ -563,23 +715,30 @@ export function buildSwarmPlan(
   const assignTask = (target, localOrderIdx) => {
     const r = target.rect;
     const isHero = r.top <= viewportHeight * 0.86;
-    const arrivalMs = estimateCameraArrivalMs(r.top, viewportHeight, scrollTimeline);
-    const depthOffset = Math.min(2, target.depth || 0) * (isHero ? 55 : 36);
+    const arrivalMs = isShortMode ? 30 : estimateCameraArrivalMs(r.top, viewportHeight, scrollTimeline);
+    const depthOffset = Math.min(2, target.depth || 0) * (isShortMode ? 32 : isHero ? 55 : 36);
     const kindOffset =
       target.kind === 'box'
         ? depthOffset
         : target.kind === 'media'
-          ? (isHero ? 75 : 46) + Math.min(1, target.depth || 0) * 24
-          : isHero
-            ? 115
-            : 68;
+          ? (isShortMode ? 45 : isHero ? 75 : 46) + Math.min(1, target.depth || 0) * 20
+          : isShortMode
+            ? 75
+            : isHero
+              ? 115
+              : 68;
     const preferredMinStartMs = Math.max(
-      40,
-      arrivalMs + kindOffset + (localOrderIdx % 3) * (isHero ? 22 : 14)
+      isShortMode ? 24 : 40,
+      arrivalMs + kindOffset + (localOrderIdx % 3) * (isShortMode ? 14 : isHero ? 22 : 14)
     );
 
-    const dur =
-      target.kind === 'box'
+    const dur = isShortMode
+      ? target.kind === 'box'
+        ? Math.round(115 + Math.min(1, (r.width * r.height) / 160000) * 55)
+        : target.kind === 'media'
+          ? 165
+          : Math.round(Math.max(105, Math.min(200, 75 + String(target.text || '').length * 1.4)))
+      : target.kind === 'box'
         ? Math.round(150 + Math.min(1, (r.width * r.height) / 160000) * 75)
         : target.kind === 'media'
           ? 220
@@ -598,18 +757,17 @@ export function buildSwarmPlan(
       }
     }
 
-    const travelMs = Math.max(
-      60,
-      Math.min(120, Math.round(Math.hypot(bestCursor.lastX - r.left, bestCursor.lastY - r.top) * 0.11))
-    );
+    const travelMs = isShortMode
+      ? Math.max(42, Math.min(88, Math.round(Math.hypot(bestCursor.lastX - r.left, bestCursor.lastY - r.top) * 0.08)))
+      : Math.max(60, Math.min(120, Math.round(Math.hypot(bestCursor.lastX - r.left, bestCursor.lastY - r.top) * 0.11)));
     let actionStartMs = Math.max(bestCursor.availableAtMs + travelMs, preferredMinStartMs);
     let moveStartMs = Math.max(bestCursor.availableAtMs, actionStartMs - travelMs);
     let actionEndMs = actionStartMs + dur;
 
     if (actionEndMs > buildCeilingMs) {
       actionEndMs = buildCeilingMs;
-      actionStartMs = Math.max(55, actionEndMs - Math.min(dur, 165));
-      moveStartMs = Math.max(20, actionStartMs - Math.min(travelMs, 90));
+      actionStartMs = Math.max(36, actionEndMs - Math.min(dur, isShortMode ? 120 : 165));
+      moveStartMs = Math.max(16, actionStartMs - Math.min(travelMs, isShortMode ? 65 : 90));
     }
 
     const task = {
@@ -619,8 +777,8 @@ export function buildSwarmPlan(
       target,
       moveStartMs: Math.round(moveStartMs),
       actionStartMs: Math.round(actionStartMs),
-      actionEndMs: Math.round(Math.max(actionStartMs + 95, actionEndMs)),
-      fadeInMs: target.kind === 'box' ? 150 : target.kind === 'media' ? 120 : 80
+      actionEndMs: Math.round(Math.max(actionStartMs + (isShortMode ? 75 : 95), actionEndMs)),
+      fadeInMs: target.kind === 'box' ? (isShortMode ? 120 : 150) : target.kind === 'media' ? 105 : 70
     };
 
     bestCursor.tasks.push(task);
@@ -643,10 +801,14 @@ export function buildSwarmPlan(
     viewportWidth,
     viewportHeight,
     documentHeight: safeDocHeight,
-    scrollDownEndMs: scrollTimeline.scrollDownEndMs
+    scrollDownEndMs: scrollTimeline.scrollDownEndMs,
+    viewportTop: originY,
+    mode
   });
 
   return {
+    mode: isShortMode ? 'short' : 'full',
+    viewportTop: originY,
     totalDurationMs: safeDuration,
     fadeStartMs,
     fadeOutMs,

@@ -90,7 +90,8 @@ export function applyTriggerOriginToElement(targetEl, triggerEl = null) {
   targetEl.classList.add('has-trigger-origin');
 }
 
-let returnTransitionInFlight = false;
+let activePageViewTransition = null;
+let activeVeilCleanup = null;
 
 function resolveCircularOrigin(triggerElOrEvent, { preferBrandIcon = false, fallbackX = null, fallbackY = null } = {}) {
   let x = fallbackX ?? window.innerWidth - 44;
@@ -204,49 +205,70 @@ export function runThemeCircularWipe(triggerElOrEvent, applyThemeFn) {
 }
 
 /**
- * Smooth circular morph/reveal when pressing the DueToday icon or "Back to Main Website"
- * to glide from the workspace back to the main landing page (matching the theme circular wipe).
- * Respects prefers-reduced-motion by switching immediately without animation.
+ * Smooth circular morph/reveal for internal DueToday page transitions
+ * (landing nav dropdown pages, subpage links, Back to home, DueToday icon press,
+ * Back to Main Website, and workspace/demo entry).
+ *
+ * Glides/morphs smoothly in place from the tapped control with zero auto-scrolling
+ * and respects prefers-reduced-motion by switching immediately.
  */
-export function runReturnToMainTransition(triggerElOrEvent, applyReturnFn) {
-  if (typeof applyReturnFn !== 'function') return;
+export function runPageMorphTransition(
+  triggerElOrEvent,
+  applyChangeFn,
+  { preferBrandIcon = false, fallbackX = null, fallbackY = null, duration = 320 } = {}
+) {
+  if (typeof applyChangeFn !== 'function') return;
   if (isReducedMotion() || typeof document === 'undefined' || typeof window === 'undefined') {
-    applyReturnFn();
+    applyChangeFn();
     return;
   }
-  if (returnTransitionInFlight) return;
-  returnTransitionInFlight = true;
 
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
   const { x, y, triggerEl } = resolveCircularOrigin(triggerElOrEvent, {
-    preferBrandIcon: true,
-    fallbackX: 64,
-    fallbackY: 42
+    preferBrandIcon,
+    fallbackX: fallbackX ?? Math.round(vw / 2),
+    fallbackY: fallbackY ?? 48
   });
 
-  if (triggerEl instanceof Element) {
+  if (triggerEl instanceof Element && preferBrandIcon) {
     triggerEl.classList.add('is-return-pressing');
   }
 
   const maxRadius = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y)
+    Math.max(x, vw - x),
+    Math.max(y, vh - y)
   );
-  const duration = 320;
   const easing = 'cubic-bezier(0.16, 1, 0.3, 1)';
 
   const clearPressState = () => {
-    if (triggerEl instanceof Element) {
+    if (triggerEl instanceof Element && preferBrandIcon) {
       triggerEl.classList.remove('is-return-pressing');
     }
   };
+
+  // If a previous page morph is still running, finish it cleanly instead of dropping the new navigation
+  if (activePageViewTransition && typeof activePageViewTransition.skipTransition === 'function') {
+    try {
+      activePageViewTransition.skipTransition();
+    } catch {
+      // Ignore already-finished view transition
+    }
+    activePageViewTransition = null;
+  }
+  if (typeof activeVeilCleanup === 'function') {
+    activeVeilCleanup();
+    activeVeilCleanup = null;
+  }
 
   if (typeof document.startViewTransition === 'function') {
     try {
       document.documentElement.classList.add('route-wiping');
       const vt = document.startViewTransition(() => {
         clearPressState();
-        applyReturnFn();
+        applyChangeFn();
       });
+      activePageViewTransition = vt;
       vt.ready
         .then(() => {
           document.documentElement.animate(
@@ -277,13 +299,16 @@ export function runReturnToMainTransition(triggerElOrEvent, applyReturnFn) {
         .catch(() => {})
         .finally(() => {
           vt.finished.finally(() => {
-            document.documentElement.classList.remove('route-wiping');
+            if (activePageViewTransition === vt) {
+              activePageViewTransition = null;
+              document.documentElement.classList.remove('route-wiping');
+            }
             clearPressState();
-            returnTransitionInFlight = false;
           });
         });
       return;
     } catch {
+      activePageViewTransition = null;
       document.documentElement.classList.remove('route-wiping');
     }
   }
@@ -296,12 +321,30 @@ export function runReturnToMainTransition(triggerElOrEvent, applyReturnFn) {
   veil.style.setProperty('--wipe-r', `${Math.ceil(maxRadius)}px`);
   document.body.appendChild(veil);
   clearPressState();
-  applyReturnFn();
+  applyChangeFn();
   requestAnimationFrame(() => veil.classList.add('is-expanding'));
-  setTimeout(() => {
+  const timerId = setTimeout(() => {
     veil.remove();
-    returnTransitionInFlight = false;
+    if (activeVeilCleanup === cleanupVeil) activeVeilCleanup = null;
   }, duration + 30);
+  const cleanupVeil = () => {
+    clearTimeout(timerId);
+    veil.remove();
+  };
+  activeVeilCleanup = cleanupVeil;
+}
+
+/**
+ * Smooth circular morph/reveal when pressing the DueToday icon or "Back to Main Website"
+ * to glide from the workspace back to the main landing page (matching the theme circular wipe).
+ * Respects prefers-reduced-motion by switching immediately without animation.
+ */
+export function runReturnToMainTransition(triggerElOrEvent, applyReturnFn) {
+  return runPageMorphTransition(triggerElOrEvent, applyReturnFn, {
+    preferBrandIcon: true,
+    fallbackX: 64,
+    fallbackY: 42
+  });
 }
 
 /**

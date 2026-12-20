@@ -11,6 +11,7 @@ import {
   createWordmarkLettersNode,
   installTriggerOriginTracker,
   markCheckCompletedNow,
+  runPageMorphTransition,
   runReturnToMainTransition,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
@@ -98,7 +99,7 @@ import {
   withFirestoreTimeout
 } from './firebase.js?v=95';
 import { renderLandingHub } from './landing.js?v=100';
-import { startLandingSwarmIntro } from './swarm-intro.js?v=1';
+import { startLandingSwarmIntro, suppressSwarmIntroForCurrentLoad } from './swarm-intro.js?v=1';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -2645,6 +2646,7 @@ function openAdminPresenceModal() {
 }
 
 function handleReturnToMainWebsite(event) {
+  suppressSwarmIntroForCurrentLoad();
   runReturnToMainTransition(event, () => {
     if (pendingNoteDetailCloseTimer) {
       clearTimeout(pendingNoteDetailCloseTimer);
@@ -2663,7 +2665,7 @@ function handleReturnToMainWebsite(event) {
     clearDetailItemState();
     state.showLanding = true;
     render();
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   });
@@ -3099,11 +3101,12 @@ function render() {
         theme: state.theme,
         onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
         onExitDemo: (event) => {
+          suppressSwarmIntroForCurrentLoad();
           runReturnToMainTransition(event, () => {
             landingAnimDone = false;
             state.demoMode = false;
             render();
-            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
               window.scrollTo({ top: 0, behavior: 'auto' });
             }
           });
@@ -3145,8 +3148,11 @@ function render() {
           state.authError = null;
           openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
         },
-        onOpenDemo: () => {
-          enterLocalWorkspace();
+        onOpenDemo: (event) => {
+          suppressSwarmIntroForCurrentLoad();
+          runPageMorphTransition(event, () => {
+            enterLocalWorkspace();
+          });
         },
         onCancelSignIn: cancelSignIn,
         onRetrySignIn: handleSignIn,
@@ -3154,10 +3160,13 @@ function render() {
           state.authError = null;
           openModal({ type: 'emailAuth', initialMode: 'signin', intent: 'signin' });
         },
-        onOpenWorkspace: () => {
-          pendingNavAnim = 'tab-fade';
-          state.showLanding = false;
-          render();
+        onOpenWorkspace: (event) => {
+          suppressSwarmIntroForCurrentLoad();
+          runPageMorphTransition(event, () => {
+            pendingNavAnim = null;
+            state.showLanding = false;
+            render();
+          });
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
@@ -6705,9 +6714,12 @@ function renderModal() {
         },
         onGoogleFallback: handleSignIn,
         onCancelGoogle: cancelSignIn,
-        onOpenDemo: () => {
-          closeModal();
-          enterLocalWorkspace();
+        onOpenDemo: (event) => {
+          suppressSwarmIntroForCurrentLoad();
+          runPageMorphTransition(event, () => {
+            closeModal();
+            enterLocalWorkspace();
+          });
         },
         onOpenPrivacy: openPrivacyModal,
         onOpenTerms: openTermsModal

@@ -15,6 +15,9 @@
  */
 
 import {
+  SWARM_HAD_SW_KEY,
+  SWARM_HARD_RELOAD_INTENT_KEY,
+  SWARM_SESSION_KEY,
   buildSwarmPlan,
   clamp01,
   detectColorScheme,
@@ -23,15 +26,163 @@ import {
   evaluateCursorPose,
   evaluateScrollCamera,
   getMonochromePalette,
+  resolveSwarmIntroMode,
   selectSwarmTargets,
-  shouldPlaySwarmIntro,
   stepSpring2D
 } from './swarm-intro-core.js?v=1';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const HARD_RELOAD_INTENT_TTL_MS = 10000;
 
 let activeCleanup = null;
 let hasPlayedThisPageLoad = false;
+let reloadTrackerInstalled = false;
+
+function safeSessionGet(key) {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(key, value) {
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors (private mode / quota)
+  }
+}
+
+function safeSessionRemove(key) {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function installHardReloadIntentTracker() {
+  if (reloadTrackerInstalled || typeof window === 'undefined') return;
+  reloadTrackerInstalled = true;
+
+  // Signal 1: capture explicit hard-reload shortcuts (Cmd/Ctrl+Shift+R, Ctrl/Shift+F5)
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const key = String(e.key || '');
+      const isHardReloadKey =
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && key.toLowerCase() === 'r') ||
+        ((e.ctrlKey || e.shiftKey) && key === 'F5');
+      if (isHardReloadKey) {
+        safeSessionSet(SWARM_HARD_RELOAD_INTENT_KEY, String(Date.now()));
+      }
+    },
+    { capture: true, passive: true }
+  );
+
+  // Signal 2: remember if a Service Worker controlled this tab (W3C Shift+Reload clears controller)
+  const recordSwController = () => {
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        safeSessionSet(SWARM_HAD_SW_KEY, '1');
+      }
+    } catch {
+      // Ignore SW access errors
+    }
+  };
+  recordSwController();
+  try {
+    navigator.serviceWorker?.addEventListener?.('controllerchange', recordSwController);
+  } catch {
+    // Ignore SW listener errors
+  }
+}
+
+installHardReloadIntentTracker();
+
+function collectBrowserReloadSignals() {
+  let navType = 'navigate';
+  let docTransferSize = null;
+  let docEncodedBodySize = null;
+  let docResponseStatus = null;
+
+  try {
+    const navEntries = performance.getEntriesByType?.('navigation');
+    const nav = navEntries && navEntries[0];
+    if (nav) {
+      if (typeof nav.type === 'string') navType = nav.type;
+      if (typeof nav.transferSize === 'number') docTransferSize = nav.transferSize;
+      if (typeof nav.encodedBodySize === 'number') docEncodedBodySize = nav.encodedBodySize;
+      if (typeof nav.responseStatus === 'number') docResponseStatus = nav.responseStatus;
+    } else if (performance.navigation && performance.navigation.type === 1) {
+      navType = 'reload';
+    }
+  } catch {
+    // Ignore Performance API errors
+  }
+
+  let hadHardReloadShortcut = false;
+  const rawIntentTs = safeSessionGet(SWARM_HARD_RELOAD_INTENT_KEY);
+  if (rawIntentTs) {
+    safeSessionRemove(SWARM_HARD_RELOAD_INTENT_KEY);
+    const ts = Number(rawIntentTs);
+    if (Number.isFinite(ts) && Date.now() - ts <= HARD_RELOAD_INTENT_TTL_MS) {
+      hadHardReloadShortcut = true;
+    }
+  }
+
+  const hadSwControllerPreviously = safeSessionGet(SWARM_HAD_SW_KEY) === '1';
+  let hasSwControllerNow = false;
+  try {
+    hasSwControllerNow = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+  } catch {
+    hasSwControllerNow = false;
+  }
+
+  const staticResources = [];
+  try {
+    const origin = window.location?.origin || '';
+    const resources = performance.getEntriesByType?.('resource') || [];
+    for (let i = 0; i < resources.length; i += 1) {
+      const r = resources[i];
+      if (!r || typeof r.name !== 'string') continue;
+      if (origin && !r.name.startsWith(origin)) continue;
+      if (!/\.(css|js|mjs|svg)(\?|$)/i.test(r.name)) continue;
+      staticResources.push({
+        transferSize: r.transferSize,
+        encodedBodySize: r.encodedBodySize,
+        decodedBodySize: r.decodedBodySize,
+        responseStatus: r.responseStatus
+      });
+    }
+  } catch {
+    // Ignore Resource Timing API errors
+  }
+
+  const seenSessionIntro = safeSessionGet(SWARM_SESSION_KEY) === '1';
+
+  return {
+    navType,
+    hadHardReloadShortcut,
+    hadSwControllerPreviously,
+    hasSwControllerNow,
+    docTransferSize,
+    docEncodedBodySize,
+    docResponseStatus,
+    staticResources,
+    seenSessionIntro
+  };
+}
+
+/**
+ * Mark the landing swarm intro as suppressed for the rest of this page load
+ * (e.g., when returning from the workspace/demo or navigating between internal pages)
+ * so entering a page never auto-scrolls through the page.
+ */
+export function suppressSwarmIntroForCurrentLoad() {
+  hasPlayedThisPageLoad = true;
+}
 
 function isDarkModeActive() {
   if (typeof document === 'undefined' || typeof window === 'undefined') return true;
@@ -141,7 +292,7 @@ function computeBoxDepth(node, boxNodeSet) {
   return depth;
 }
 
-function walkClonedPageTargets(cloneHost, worldEl) {
+function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop = 0 } = {}) {
   if (!cloneHost || !worldEl || typeof window === 'undefined') {
     return { targets: [], documentHeight: 800, fallbackNodes: [] };
   }
@@ -305,7 +456,9 @@ function walkClonedPageTargets(cloneHost, worldEl) {
   const targets = selectSwarmTargets(candidates, {
     viewportWidth: vw,
     viewportHeight: vh,
-    documentHeight
+    documentHeight,
+    mode,
+    viewportTop
   });
 
   const selectedDomSet = new Set(targets.map((t) => t.domNode));
@@ -328,14 +481,19 @@ function walkClonedPageTargets(cloneHost, worldEl) {
   const blockCandidates = cloneHost.querySelectorAll(
     '.landing-topbar, .info-callout, .hero-card, .hero-install-row, .hero-eligibility-note, .hero-trust-strip, .section-intro, .section-intro-desc, .section-eyebrow, .feature-card, .showcase-card, .workflow-step, .canvas-step-row, .trust-banner, .platform-card, .proof-col, .faq-item, .closing-cta-card, .site-footer'
   );
+  const shortOriginY = Math.max(0, Math.round(viewportTop || 0));
   for (let i = 0; i < blockCandidates.length; i += 1) {
     const node = blockCandidates[i];
     if (isCoveredBySelectedBox(node) || containsSelectedNode(node)) continue;
     const r = node.getBoundingClientRect();
     if (r.width < 10 || r.height < 10) continue;
+    const docTop = r.top - worldRect.top;
+    if (mode === 'short' && (docTop + r.height < shortOriginY || docTop >= shortOriginY + vh)) {
+      continue;
+    }
     fallbackNodes.push({
       domNode: node,
-      docTop: r.top - worldRect.top
+      docTop
     });
   }
 
@@ -434,16 +592,31 @@ export function startLandingSwarmIntro(
 
   const reducedMotion = prefersReducedMotionNow();
   const search = window.location?.search || '';
+  const reloadSignals = collectBrowserReloadSignals();
+  const introMode = resolveSwarmIntroMode({
+    reducedMotion,
+    alreadyPlayedThisLoad: hasPlayedThisPageLoad,
+    search,
+    forceReplay,
+    ...reloadSignals
+  });
 
-  if (!shouldPlaySwarmIntro({ reducedMotion, alreadyPlayedThisLoad: hasPlayedThisPageLoad, search, forceReplay })) {
-    if (typeof onComplete === 'function') onComplete({ skipped: true });
+  if (introMode === 'none') {
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
     return null;
   }
 
-  try {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  } catch {
-    window.scrollTo(0, 0);
+  safeSessionSet(SWARM_SESSION_KEY, '1');
+
+  // Keep normal reload strictly in place (zero scrolling); only align hard reload if scrolled
+  const startScrollY =
+    introMode === 'short' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
+  if (introMode === 'full' && (window.scrollY || 0) !== 0) {
+    try {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
   }
 
   const scheme = isDarkModeActive() ? 'dark' : 'light';
@@ -453,12 +626,13 @@ export function startLandingSwarmIntro(
   const vh = window.innerHeight || 800;
 
   const overlay = document.createElement('div');
-  overlay.className = `swarm-intro-overlay is-${scheme}`;
+  overlay.className = `swarm-intro-overlay is-${scheme} is-mode-${introMode}`;
   overlay.setAttribute('data-testid', 'swarm-intro-overlay');
   overlay.setAttribute('data-swarm-theme', scheme);
+  overlay.setAttribute('data-swarm-mode', introMode);
   overlay.setAttribute('data-swarm-state', 'playing');
-  overlay.setAttribute('data-swarm-phase', 'hero');
-  overlay.setAttribute('data-swarm-scroll-y', '0');
+  overlay.setAttribute('data-swarm-phase', introMode === 'short' ? 'static' : 'hero');
+  overlay.setAttribute('data-swarm-scroll-y', String(startScrollY));
   overlay.setAttribute('role', 'presentation');
   overlay.style.backgroundColor = bgColor;
   overlay.style.setProperty('--swarm-bg', bgColor);
@@ -485,6 +659,9 @@ export function startLandingSwarmIntro(
 
   const world = document.createElement('div');
   world.className = 'swarm-camera-world';
+  if (startScrollY > 0) {
+    world.style.transform = `translate3d(0, ${(-startScrollY).toFixed(1)}px, 0)`;
+  }
   stage.appendChild(world);
 
   const cloneHost = buildSanitizedPageClone(targetRoot);
@@ -499,13 +676,16 @@ export function startLandingSwarmIntro(
   targetRoot.classList.add('swarm-underlay-hidden');
   document.body.appendChild(overlay);
 
-  const { targets, documentHeight, fallbackNodes } = walkClonedPageTargets(cloneHost, world);
+  const { targets, documentHeight, fallbackNodes } = walkClonedPageTargets(cloneHost, world, {
+    mode: introMode,
+    viewportTop: startScrollY
+  });
   if (!targets.length) {
     document.body.style.overflow = prevBodyOverflow;
     targetRoot.classList.remove('swarm-underlay-hidden');
     overlay.remove();
     hasPlayedThisPageLoad = true;
-    if (typeof onComplete === 'function') onComplete({ skipped: true });
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: introMode });
     return null;
   }
 
@@ -515,7 +695,9 @@ export function startLandingSwarmIntro(
     viewportWidth: vw,
     viewportHeight: vh,
     documentHeight,
-    totalDurationMs: durationMs
+    totalDurationMs: durationMs,
+    mode: introMode,
+    viewportTop: startScrollY
   });
 
   world.style.height = `${plan.documentHeight}px`;
@@ -525,7 +707,10 @@ export function startLandingSwarmIntro(
     fb.domNode.style.opacity = '0';
     return {
       domNode: fb.domNode,
-      revealAtMs: estimateCameraArrivalMs(fb.docTop, vh, plan.scrollTimeline) + 25,
+      revealAtMs:
+        introMode === 'short'
+          ? 80
+          : estimateCameraArrivalMs(fb.docTop, vh, plan.scrollTimeline) + 25,
       done: false
     };
   });
@@ -716,11 +901,6 @@ export function startLandingSwarmIntro(
   const restoreScrollAndUnderlay = () => {
     document.body.style.overflow = prevBodyOverflow;
     targetRoot.classList.remove('swarm-underlay-hidden');
-    try {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    } catch {
-      window.scrollTo(0, 0);
-    }
   };
 
   const revealRealPageAndTeardown = ({ immediate = false } = {}) => {
@@ -785,9 +965,10 @@ export function startLandingSwarmIntro(
     const dtSec = Math.max(0.001, (deltaMs || 16) / 1000);
 
     const camera = evaluateScrollCamera(plan.scrollTimeline, elapsedMs);
-    world.style.transform = `translate3d(0, ${(-camera.y).toFixed(1)}px, 0)`;
+    const renderCameraY = plan.mode === 'short' ? startScrollY : camera.y;
+    world.style.transform = `translate3d(0, ${(-renderCameraY).toFixed(1)}px, 0)`;
     overlay.setAttribute('data-swarm-phase', camera.phase);
-    overlay.setAttribute('data-swarm-scroll-y', String(Math.round(camera.y)));
+    overlay.setAttribute('data-swarm-scroll-y', String(Math.round(renderCameraY)));
     if (scrollThumbEl && plan.scrollTimeline.maxScrollY > 0) {
       const travelPct = camera.progress * (100 - parseFloat(scrollThumbEl.style.height || '16'));
       scrollThumbEl.style.top = `${travelPct.toFixed(2)}%`;

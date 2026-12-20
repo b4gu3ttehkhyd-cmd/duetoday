@@ -13628,16 +13628,32 @@ body:not(.no-webgl) #app-root .switch.on {
   min-width: 0;
 }
 
-/* --- High-Craft Transitions: Theme Circular Wipe, Odometer, Checkmark Draw, Swipe Actions, Delete Collapse, Drag Lift --- */
+/* --- High-Craft Transitions: Theme Circular Wipe, Page Morph, Odometer, Checkmark Draw, Swipe Actions, Delete Collapse, Drag Lift --- */
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
+::view-transition-group(root) {
+  overflow: clip;
+}
 
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+  overflow: clip;
 }
 
 ::view-transition-new(root) {
   z-index: 9999;
+}
+
+html.route-wiping,
+html.route-wiping body {
+  overflow-x: clip;
 }
 
 .theme-wipe-veil {

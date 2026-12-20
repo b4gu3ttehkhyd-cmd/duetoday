@@ -20,6 +20,7 @@ export interface SwarmIntroProps {
 type ColorScheme = 'light' | 'dark';
 type TargetKind = 'box' | 'media' | 'text';
 type CursorMode = 'pointer' | 'crosshair' | 'ibeam';
+type IntroMode = 'full' | 'short';
 
 interface RectBox {
   left: number;
@@ -121,8 +122,119 @@ interface MonochromePalette {
 
 const BUILDER_NAMES = ['Sora', 'Lin', 'Mika', 'Theo', 'Nadia', 'Jules', 'Kai', 'Hana', 'Remi', 'Sato'];
 const FADE_OUT_MS = 400;
+const SHORT_FADE_OUT_MS = 340;
+const QUICK_RELOAD_DURATION_MS = 1650;
+const HARD_RELOAD_INTENT_KEY = 'duetoday_hard_reload_intent_v1';
+const HAD_SW_KEY = 'duetoday_had_sw_v1';
 
 let playedThisPageLoad = false;
+let reloadTrackerInstalled = false;
+
+function installHardReloadTracker() {
+  if (reloadTrackerInstalled || typeof window === 'undefined') return;
+  reloadTrackerInstalled = true;
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const key = String(e.key || '');
+      const isHardReloadKey =
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && key.toLowerCase() === 'r') ||
+        ((e.ctrlKey || e.shiftKey) && key === 'F5');
+      if (isHardReloadKey) {
+        try {
+          sessionStorage.setItem(HARD_RELOAD_INTENT_KEY, String(Date.now()));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    },
+    { capture: true, passive: true }
+  );
+  const recordSw = () => {
+    try {
+      if (navigator.serviceWorker?.controller) {
+        sessionStorage.setItem(HAD_SW_KEY, '1');
+      }
+    } catch {
+      // Ignore SW access errors
+    }
+  };
+  recordSw();
+  try {
+    navigator.serviceWorker?.addEventListener?.('controllerchange', recordSw);
+  } catch {
+    // Ignore
+  }
+}
+
+function detectReloadIntroMode(storageKey: string, forceReplay: boolean): IntroMode | 'none' {
+  const params = new URLSearchParams(window.location.search);
+  const introParam = (params.get('intro') || '').trim().toLowerCase();
+  if (introParam === 'full' || params.get('hardReload') === '1' || params.get('swarm') === '1') {
+    return 'full';
+  }
+  if (introParam === 'short') return 'short';
+
+  const nav = performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+  const navType = nav?.type || (performance.navigation?.type === 1 ? 'reload' : 'navigate');
+
+  if (navType === 'back_forward' && !forceReplay) return 'none';
+
+  let hadHardShortcut = false;
+  try {
+    const rawTs = sessionStorage.getItem(HARD_RELOAD_INTENT_KEY);
+    if (rawTs) {
+      sessionStorage.removeItem(HARD_RELOAD_INTENT_KEY);
+      hadHardShortcut = Date.now() - Number(rawTs) <= 10000;
+    }
+  } catch {
+    // Ignore
+  }
+
+  let hadSwPrev = false;
+  let seenSession = false;
+  try {
+    hadSwPrev = sessionStorage.getItem(HAD_SW_KEY) === '1';
+    seenSession = sessionStorage.getItem(storageKey) === '1';
+  } catch {
+    // Ignore
+  }
+  const hasSwNow = Boolean(navigator.serviceWorker?.controller);
+
+  if (navType === 'reload') {
+    if (hadHardShortcut) return 'full';
+    if (hadSwPrev && !hasSwNow) return 'full';
+
+    const docStatus = (nav as (PerformanceNavigationTiming & { responseStatus?: number }) | undefined)?.responseStatus;
+    const docCachedOr304 =
+      docStatus === 304 ||
+      (typeof nav?.transferSize === 'number' && nav.transferSize === 0) ||
+      (typeof nav?.transferSize === 'number' &&
+        typeof nav?.encodedBodySize === 'number' &&
+        nav.encodedBodySize > 0 &&
+        nav.transferSize < nav.encodedBodySize * 0.75);
+    if (docCachedOr304) return 'short';
+
+    const origin = window.location.origin;
+    const staticEntries = (performance.getEntriesByType?.('resource') as PerformanceResourceTiming[] | undefined || []).filter(
+      (r) => r.name.startsWith(origin) && /\.(css|js|mjs|svg)(\?|$)/i.test(r.name)
+    );
+    if (staticEntries.length >= 2) {
+      const allBypassedCache = staticEntries.every((r) => {
+        const status = (r as PerformanceResourceTiming & { responseStatus?: number }).responseStatus || 0;
+        if (status === 304) return false;
+        if (r.transferSize === 0 && (r.decodedBodySize > 0 || r.encodedBodySize > 0)) return false;
+        if (r.transferSize > 0 && r.encodedBodySize > 0 && r.transferSize < r.encodedBodySize * 0.75) return false;
+        return r.transferSize > 0 && (r.encodedBodySize === 0 || r.transferSize >= r.encodedBodySize * 0.85);
+      });
+      if (allBypassedCache) return 'full';
+    }
+    return 'short';
+  }
+
+  if (forceReplay) return 'full';
+  return seenSession ? 'short' : 'full';
+}
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeOutCubic = (t: number): number => 1 - Math.pow(1 - clamp01(t), 3);
@@ -275,10 +387,17 @@ function sanitizeClonedPage(sourceRoot: HTMLElement): HTMLDivElement {
   return host;
 }
 
-function captureClonedElements(cloneHost: HTMLElement, worldEl: HTMLElement) {
+function captureClonedElements(
+  cloneHost: HTMLElement,
+  worldEl: HTMLElement,
+  mode: IntroMode = 'full',
+  viewportTop = 0
+) {
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
   const isCompact = vw < 768;
+  const isShortMode = mode === 'short';
+  const originY = isShortMode ? Math.max(0, Math.round(viewportTop || 0)) : 0;
   const worldRect = worldEl.getBoundingClientRect();
   const cloneRect = cloneHost.getBoundingClientRect();
   const docHeight = Math.max(vh, Math.ceil(cloneRect.height), Math.ceil(cloneHost.scrollHeight));
@@ -295,7 +414,12 @@ function captureClonedElements(cloneHost: HTMLElement, worldEl: HTMLElement) {
     if (r.width < 14 || r.height < 10) return null;
     const docLeft = r.left - worldRect.left;
     const docTop = r.top - worldRect.top;
-    if (docLeft + r.width <= 0 || docLeft >= vw || docTop + r.height <= 0 || docTop >= docHeight + 24) return null;
+    if (docLeft + r.width <= 0 || docLeft >= vw) return null;
+    if (isShortMode) {
+      if (docTop + r.height < originY + 4 || docTop >= originY + vh - 12) return null;
+    } else if (docTop + r.height <= 0 || docTop >= docHeight + 24) {
+      return null;
+    }
     if (kind === 'box' && r.width >= vw * 0.98 && r.height >= vh * 0.94) return null;
 
     const cs = window.getComputedStyle(htmlEl);
@@ -373,10 +497,10 @@ function captureClonedElements(cloneHost: HTMLElement, worldEl: HTMLElement) {
   });
 
   const bandHeight = Math.max(520, Math.round(vh * 0.85));
-  const totalCap = isCompact ? 58 : 96;
-  const maxBox = isCompact ? 5 : 7;
+  const totalCap = isShortMode ? (isCompact ? 12 : 18) : isCompact ? 58 : 96;
+  const maxBox = isShortMode ? (isCompact ? 4 : 6) : isCompact ? 5 : 7;
   const maxMedia = isCompact ? 2 : 2;
-  const maxText = isCompact ? 5 : 6;
+  const maxText = isShortMode ? (isCompact ? 4 : 6) : isCompact ? 5 : 6;
 
   const dedupe = (list: CapturedTarget[], tol: number) => {
     const out: CapturedTarget[] = [];
@@ -398,7 +522,7 @@ function captureClonedElements(cloneHost: HTMLElement, worldEl: HTMLElement) {
 
   const bands = new Map<number, { box: CapturedTarget[]; media: CapturedTarget[]; text: CapturedTarget[] }>();
   for (const item of raw) {
-    const bIdx = Math.max(0, Math.floor(item.rect.top / bandHeight));
+    const bIdx = Math.max(0, Math.floor((item.rect.top - originY) / bandHeight));
     if (!bands.has(bIdx)) bands.set(bIdx, { box: [], media: [], text: [] });
     bands.get(bIdx)![item.kind].push(item);
   }
@@ -429,8 +553,10 @@ function captureClonedElements(cloneHost: HTMLElement, worldEl: HTMLElement) {
       if (htmlEl.contains(selNode)) return;
     }
     const r = htmlEl.getBoundingClientRect();
+    const docTop = r.top - worldRect.top;
+    if (isShortMode && (docTop + r.height < originY || docTop >= originY + vh)) return;
     if (r.width >= 16 && r.height >= 16) {
-      fallbackBlocks.push({ domNode: htmlEl, docTop: r.top - worldRect.top });
+      fallbackBlocks.push({ domNode: htmlEl, docTop });
     }
   });
 
@@ -443,15 +569,23 @@ function buildFullPagePlan(
   vh: number,
   docHeight: number,
   requestedDuration?: number,
-  requestedCursors?: number
+  requestedCursors?: number,
+  mode: IntroMode = 'full',
+  viewportTop = 0
 ) {
-  const maxScrollY = Math.max(0, docHeight - vh);
-  const isScrollable = maxScrollY > 80;
-  const autoDuration = isScrollable
-    ? Math.max(5200, Math.min(6600, Math.round(4500 + (maxScrollY / Math.max(1, vh)) * 360)))
-    : 3200;
-  const safeDuration = Math.max(2500, Math.min(7200, requestedDuration ?? autoDuration));
-  const fadeStartMs = safeDuration - FADE_OUT_MS;
+  const isShortMode = mode === 'short';
+  const originY = isShortMode ? Math.max(0, Math.round(viewportTop || 0)) : 0;
+  const maxScrollY = isShortMode ? 0 : Math.max(0, docHeight - vh);
+  const isScrollable = !isShortMode && maxScrollY > 80;
+  const autoDuration = isShortMode
+    ? QUICK_RELOAD_DURATION_MS
+    : isScrollable
+      ? Math.max(5200, Math.min(6600, Math.round(4500 + (maxScrollY / Math.max(1, vh)) * 360)))
+      : 3200;
+  const minDur = isShortMode ? 1200 : 2500;
+  const safeDuration = Math.max(minDur, Math.min(7200, requestedDuration ?? autoDuration));
+  const fadeOutMs = isShortMode ? SHORT_FADE_OUT_MS : FADE_OUT_MS;
+  const fadeStartMs = safeDuration - fadeOutMs;
 
   const scrollTimeline: ScrollTimeline = isScrollable
     ? {
@@ -464,20 +598,25 @@ function buildFullPagePlan(
     : {
         maxScrollY: 0,
         scrollDownStartMs: 0,
-        scrollDownEndMs: fadeStartMs - 140,
-        returnStartMs: fadeStartMs - 120,
-        returnEndMs: fadeStartMs - 40
+        scrollDownEndMs: fadeStartMs - 110,
+        returnStartMs: fadeStartMs - 90,
+        returnEndMs: fadeStartMs - 30
       };
 
   const autoCursors = vw < 640 ? 6 : targets.length >= 55 ? 9 : targets.length >= 32 ? 8 : 7;
   const count = Math.max(6, Math.min(10, requestedCursors ?? autoCursors));
-  const buildCeilingMs = isScrollable ? scrollTimeline.returnStartMs - 40 : fadeStartMs - 80;
+  const buildCeilingMs = isScrollable ? scrollTimeline.returnStartMs - 40 : fadeStartMs - 65;
 
   const cursors = Array.from({ length: count }, (_, idx) => {
     const edge = idx % 4;
     const t = (idx + 0.5) / count;
     const startX = edge === 0 || edge === 2 ? Math.round(vw * (0.12 + 0.76 * t)) : edge === 1 ? vw + 28 : -28;
-    const startY = edge === 1 || edge === 3 ? Math.round(vh * (0.14 + 0.72 * t)) : edge === 0 ? -28 : vh + 28;
+    const startY =
+      edge === 1 || edge === 3
+        ? Math.round(originY + vh * (0.14 + 0.72 * t))
+        : edge === 0
+          ? originY - 28
+          : originY + vh + 28;
     return {
       id: idx,
       name: BUILDER_NAMES[idx % BUILDER_NAMES.length],
@@ -485,7 +624,7 @@ function buildFullPagePlan(
       startY,
       lastX: startX,
       lastY: startY,
-      availableAtMs: 30 + idx * 24,
+      availableAtMs: isShortMode ? 16 + idx * 14 : 30 + idx * 24,
       tasks: [] as ScheduledTask[]
     };
   });
@@ -572,8 +711,11 @@ function buildFullPagePlan(
   });
 
   return {
+    mode,
+    viewportTop: originY,
     totalDurationMs: safeDuration,
     fadeStartMs,
+    fadeOutMs,
     docHeight,
     scrollTimeline,
     cursors: cursors.map(({ id, name, startX, startY, tasks: cTasks }): CursorPlan => ({
@@ -631,6 +773,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
   onComplete
 }) => {
   const [phase, setPhase] = useState<'idle' | 'mounting' | 'playing' | 'fading' | 'done'>('idle');
+  const [introMode, setIntroMode] = useState<IntroMode>('full');
   const [palette, setPalette] = useState<MonochromePalette>(() => getPalette('dark'));
   const [bgColor, setBgColor] = useState<string>('#030305');
   const [plan, setPlan] = useState<ReturnType<typeof buildFullPagePlan> | null>(null);
@@ -649,6 +792,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
   const targetRootRef = useRef<HTMLElement | null>(null);
   const fallbacksRef = useRef<FallbackReveal[]>([]);
   const prevOverflowRef = useRef<string>('');
+  const startScrollYRef = useRef<number>(0);
   const completedRef = useRef(false);
 
   const restorePage = () => {
@@ -656,7 +800,6 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
     if (targetRootRef.current) {
       targetRootRef.current.style.visibility = '';
     }
-    window.scrollTo(0, 0);
   };
 
   const revealLivePage = (skipped: boolean) => {
@@ -668,17 +811,19 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
       onComplete?.({ skipped: true });
       return;
     }
+    const fadeMs = introMode === 'short' ? SHORT_FADE_OUT_MS : FADE_OUT_MS;
     setPhase('fading');
     window.setTimeout(() => {
       if (completedRef.current) return;
       completedRef.current = true;
       setPhase('done');
       onComplete?.({ skipped: false });
-    }, FADE_OUT_MS + 40);
+    }, fadeMs + 40);
   };
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    installHardReloadTracker();
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const params = new URLSearchParams(window.location.search);
@@ -702,6 +847,13 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
       return;
     }
 
+    const resolvedMode = detectReloadIntroMode(storageKey, forceReplay);
+    if (resolvedMode === 'none') {
+      setPhase('done');
+      onComplete?.({ skipped: true });
+      return;
+    }
+
     const root = (document.querySelector(targetSelector) as HTMLElement | null) || document.body;
     targetRootRef.current = root;
 
@@ -713,19 +865,22 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
         ? computedBg
         : activePalette.fallbackBg;
 
-    window.scrollTo(0, 0);
+    const initialScrollY = resolvedMode === 'short' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
+    startScrollYRef.current = initialScrollY;
+    if (resolvedMode === 'full' && (window.scrollY || 0) !== 0) {
+      window.scrollTo(0, 0);
+    }
     prevOverflowRef.current = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    if (!replayOnReload) {
-      try {
-        sessionStorage.setItem(storageKey, '1');
-      } catch {
-        // Ignore storage errors
-      }
+    try {
+      sessionStorage.setItem(storageKey, '1');
+    } catch {
+      // Ignore storage errors
     }
 
     playedThisPageLoad = true;
+    setIntroMode(resolvedMode);
     setPalette(activePalette);
     setBgColor(resolvedBg);
     setPhase('mounting');
@@ -743,14 +898,32 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
 
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
-    const { targets, docHeight, fallbackBlocks } = captureClonedElements(cloneHost, worldRef.current);
+    const startScrollY = startScrollYRef.current;
+    if (startScrollY > 0) {
+      worldRef.current.style.transform = `translate3d(0, ${(-startScrollY).toFixed(1)}px, 0)`;
+    }
+    const { targets, docHeight, fallbackBlocks } = captureClonedElements(
+      cloneHost,
+      worldRef.current,
+      introMode,
+      startScrollY
+    );
 
     if (!targets.length) {
       revealLivePage(true);
       return;
     }
 
-    const builtPlan = buildFullPagePlan(targets, vw, vh, docHeight, durationMs, cursorCount);
+    const builtPlan = buildFullPagePlan(
+      targets,
+      vw,
+      vh,
+      docHeight,
+      durationMs,
+      cursorCount,
+      introMode,
+      startScrollY
+    );
 
     builtPlan.tasks.forEach((task) => {
       const node = task.target.domNode;
@@ -768,7 +941,10 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
       fb.domNode.style.opacity = '0';
       return {
         domNode: fb.domNode,
-        revealAtMs: estimateCameraArrivalMs(fb.docTop, vh, builtPlan.scrollTimeline) + 80,
+        revealAtMs:
+          introMode === 'short'
+            ? 80
+            : estimateCameraArrivalMs(fb.docTop, vh, builtPlan.scrollTimeline) + 80,
         done: false
       };
     });
@@ -776,7 +952,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
     targetRootRef.current.style.visibility = 'hidden';
     setPlan(builtPlan);
     setPhase('playing');
-  }, [phase, durationMs, cursorCount]);
+  }, [phase, durationMs, cursorCount, introMode]);
 
   useEffect(() => {
     if (phase !== 'playing' || !plan) return;
@@ -811,8 +987,9 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (deltaMs || 16) / 1000));
 
       const camera = evaluateScrollCamera(plan.scrollTimeline, elapsed);
+      const renderCameraY = plan.mode === 'short' ? plan.viewportTop : camera.y;
       if (worldRef.current) {
-        worldRef.current.style.transform = `translate3d(0, ${(-camera.y).toFixed(1)}px, 0)`;
+        worldRef.current.style.transform = `translate3d(0, ${(-renderCameraY).toFixed(1)}px, 0)`;
       }
       if (scrollThumbRef.current && plan.scrollTimeline.maxScrollY > 0) {
         scrollThumbRef.current.style.top = `${(camera.progress * (100 - thumbHeightPct)).toFixed(2)}%`;
@@ -1030,6 +1207,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
     <div
       data-testid="swarm-intro-overlay"
       data-swarm-theme={palette.scheme}
+      data-swarm-mode={introMode}
       style={{
         position: 'fixed',
         inset: 0,
@@ -1038,7 +1216,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
         overflow: 'hidden',
         opacity: phase === 'fading' ? 0 : 1,
         pointerEvents: phase === 'fading' ? 'none' : 'auto',
-        transition: `opacity ${FADE_OUT_MS}ms cubic-bezier(0.16, 1, 0.3, 1)`
+        transition: `opacity ${introMode === 'short' ? SHORT_FADE_OUT_MS : FADE_OUT_MS}ms cubic-bezier(0.16, 1, 0.3, 1)`
       }}
     >
       <style>{`
