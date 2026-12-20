@@ -12,13 +12,187 @@ const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;
 
 const LANDING_NAV_ITEMS = [
-  { id: 'features', label: 'Features', href: '#features' },
-  { id: 'canvas-setup', label: 'Canvas Setup', href: '#canvas-setup' },
-  { id: 'platforms', label: 'Platforms', href: '#get-app' },
-  { id: 'faq', label: 'FAQ', href: '#faq' },
-  { id: 'privacy', label: 'Privacy', href: '#privacy' },
-  { id: 'terms', label: 'Terms', href: '#terms' }
+  {
+    id: 'features',
+    label: 'Features',
+    href: '#features',
+    options: [
+      {
+        pageId: 'features',
+        label: 'Core Features',
+        desc: 'Courses, deadlines, grades & timetable',
+        iconName: 'sparkle'
+      },
+      {
+        pageId: 'showcase',
+        label: 'Sync & Scan Showcase',
+        desc: 'Read-only Canvas sync & timetable scan',
+        iconName: 'scan'
+      },
+      {
+        pageId: 'workflow',
+        label: 'How It Works',
+        desc: 'Three-step setup from Canvas to calm',
+        iconName: 'today'
+      }
+    ]
+  },
+  {
+    id: 'canvas-setup',
+    label: 'Canvas Setup',
+    href: '#canvas-setup',
+    options: [
+      {
+        pageId: 'canvas-setup',
+        label: 'Setup Walkthrough',
+        desc: 'Connect hkaa.instructure.com in 4 steps',
+        iconName: 'refresh'
+      },
+      {
+        pageId: 'workflow',
+        label: 'How It Works',
+        desc: 'From Canvas token to synced schedule',
+        iconName: 'today'
+      },
+      {
+        pageId: 'privacy',
+        label: 'Token Security',
+        desc: 'Device-only token & read-only access',
+        iconName: 'lock'
+      }
+    ]
+  },
+  {
+    id: 'platforms',
+    label: 'Platforms',
+    href: '#get-app',
+    options: [
+      {
+        pageId: 'platforms',
+        label: 'All Platforms',
+        desc: 'Compare Android, iPhone & Web',
+        iconName: 'screen'
+      },
+      {
+        pageId: 'platform-android',
+        label: 'Android APK',
+        desc: 'Direct APK with home screen widgets',
+        iconName: 'android'
+      },
+      {
+        pageId: 'platform-ios-web',
+        label: 'iPhone & Web',
+        desc: 'iPhone Home Screen PWA & web app',
+        iconName: 'apple'
+      }
+    ]
+  },
+  {
+    id: 'faq',
+    label: 'FAQ',
+    href: '#faq',
+    options: [
+      {
+        pageId: 'faq',
+        label: 'Common Questions',
+        desc: 'Tokens, sync, privacy & devices',
+        iconName: 'chat'
+      },
+      {
+        pageId: 'updates',
+        label: 'Recent Updates',
+        desc: 'Latest changes & student feedback',
+        iconName: 'history'
+      },
+      {
+        pageId: 'accessibility',
+        label: 'Accessibility',
+        desc: 'Keyboard, reduced motion & visual support',
+        iconName: 'check'
+      }
+    ]
+  },
+  {
+    id: 'privacy',
+    label: 'Privacy',
+    href: '#privacy',
+    options: [
+      {
+        pageId: 'privacy',
+        label: 'Privacy Policy',
+        desc: 'Your academic data & device-only token',
+        iconName: 'shield'
+      },
+      {
+        pageId: 'terms',
+        label: 'Terms of Use',
+        desc: 'Read-only Canvas use & account terms',
+        iconName: 'file'
+      },
+      {
+        pageId: 'accessibility',
+        label: 'Accessibility',
+        desc: 'Inclusive design & accessibility statement',
+        iconName: 'check'
+      }
+    ]
+  },
+  {
+    id: 'terms',
+    label: 'Terms',
+    href: '#terms',
+    options: [
+      {
+        pageId: 'terms',
+        label: 'Terms of Use',
+        desc: 'Usage terms & account deletion rights',
+        iconName: 'file'
+      },
+      {
+        pageId: 'privacy',
+        label: 'Privacy Policy',
+        desc: 'Data ownership & delete anytime',
+        iconName: 'shield'
+      },
+      {
+        pageId: 'accessibility',
+        label: 'Accessibility',
+        desc: 'Keyboard navigation & motion support',
+        iconName: 'check'
+      }
+    ]
+  }
 ];
+
+const VALID_LANDING_PAGES = new Set([
+  'features',
+  'showcase',
+  'workflow',
+  'updates',
+  'canvas-setup',
+  'platforms',
+  'platform-android',
+  'platform-ios-web',
+  'faq',
+  'privacy',
+  'terms',
+  'accessibility'
+]);
+
+const NAV_PAGE_PARENT = {
+  features: 'features',
+  showcase: 'features',
+  workflow: 'features',
+  'canvas-setup': 'canvas-setup',
+  platforms: 'platforms',
+  'platform-android': 'platforms',
+  'platform-ios-web': 'platforms',
+  faq: 'faq',
+  updates: 'faq',
+  privacy: 'privacy',
+  accessibility: 'privacy',
+  terms: 'terms'
+};
 
 function clearScrollRevealPending(root) {
   if (!root || typeof root.querySelectorAll !== 'function') return;
@@ -284,14 +458,63 @@ export function renderLandingHub({
   }
 
   const navLinkEls = new Map();
+  const navItemEls = new Map();
+  const navOptionEls = [];
   let mobileMenuOpen = false;
+  let openDropdownId = null;
+  let closeDropdownTimer = null;
+  let lastPointerType = 'mouse';
+  let navTransitionToken = 0;
+  let pageExitTimer = null;
+  let pageEnterCleanupTimer = null;
   let shellEl = null;
   let mainEl = null;
   let navLinksEl = null;
   let menuBtnEl = null;
 
+  const isDesktopNav = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 860px)').matches
+      : true;
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
+
+  const cancelCloseDropdown = () => {
+    if (closeDropdownTimer !== null) {
+      clearTimeout(closeDropdownTimer);
+      closeDropdownTimer = null;
+    }
+  };
+
+  const setOpenDropdown = (id) => {
+    cancelCloseDropdown();
+    openDropdownId = id || null;
+    navItemEls.forEach((itemEl, itemId) => {
+      const isOpen = openDropdownId === itemId;
+      itemEl.classList.toggle('is-dropdown-open', isOpen);
+      const triggerEl = navLinkEls.get(itemId);
+      if (triggerEl) {
+        triggerEl.setAttribute('aria-expanded', String(isOpen));
+      }
+    });
+  };
+
+  const scheduleCloseDropdown = (delayMs = 150) => {
+    cancelCloseDropdown();
+    closeDropdownTimer = setTimeout(() => {
+      closeDropdownTimer = null;
+      setOpenDropdown(null);
+    }, delayMs);
+  };
+
   const setMobileMenuOpen = (open) => {
     mobileMenuOpen = Boolean(open);
+    if (!mobileMenuOpen) {
+      setOpenDropdown(null);
+    }
     if (navLinksEl) navLinksEl.classList.toggle('is-open', mobileMenuOpen);
     if (menuBtnEl) {
       menuBtnEl.setAttribute('aria-expanded', String(mobileMenuOpen));
@@ -301,8 +524,9 @@ export function renderLandingHub({
   };
 
   const syncNavActiveState = () => {
+    const activeParentId = activeLandingPage ? NAV_PAGE_PARENT[activeLandingPage] || activeLandingPage : null;
     navLinkEls.forEach((linkEl, id) => {
-      const isActive = activeLandingPage === id;
+      const isActive = activeParentId === id;
       linkEl.classList.toggle('is-active', isActive);
       if (isActive) {
         linkEl.setAttribute('aria-current', 'page');
@@ -310,6 +534,15 @@ export function renderLandingHub({
         linkEl.removeAttribute('aria-current');
       }
     });
+    for (const entry of navOptionEls) {
+      const isActive = activeLandingPage === entry.pageId;
+      entry.el.classList.toggle('is-active', isActive);
+      if (isActive) {
+        entry.el.setAttribute('aria-current', 'page');
+      } else {
+        entry.el.removeAttribute('aria-current');
+      }
+    }
   };
 
   const renderPlatformsSection = () =>
@@ -431,6 +664,12 @@ export function renderLandingHub({
         renderInteractiveMotionShowcase({ onOpenDemo }),
         renderWorkflowSection()
       ];
+    } else if (pageId === 'showcase') {
+      bodyNodes = [renderInteractiveMotionShowcase({ onOpenDemo })];
+    } else if (pageId === 'workflow') {
+      bodyNodes = [renderWorkflowSection(), renderCommunityAndChangelogSection({ onOpenFeedback })];
+    } else if (pageId === 'updates') {
+      bodyNodes = [renderCommunityAndChangelogSection({ onOpenFeedback })];
     } else if (pageId === 'canvas-setup') {
       bodyNodes = [
         renderCanvasWalkthroughSection({
@@ -441,6 +680,51 @@ export function renderLandingHub({
       ];
     } else if (pageId === 'platforms') {
       bodyNodes = [renderPlatformsSection()];
+    } else if (pageId === 'platform-android') {
+      bodyNodes = [
+        el(
+          'section',
+          { id: 'get-app', className: 'landing-section', 'aria-label': 'Android APK download' },
+          el(
+            'div',
+            { className: 'section-intro' },
+            el('h2', { className: 'heading-lg' }, 'Android App (Direct APK)'),
+            el(
+              'p',
+              { className: 'section-intro-desc' },
+              'Install the direct Android APK with native home screen widgets, live notifications, and automatic sync with your web workspace.'
+            )
+          ),
+          el(
+            'div',
+            { className: 'platform-grid platform-grid-single' },
+            renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo })
+          )
+        )
+      ];
+    } else if (pageId === 'platform-ios-web') {
+      bodyNodes = [
+        el(
+          'section',
+          { id: 'get-app', className: 'landing-section', 'aria-label': 'iPhone and Web platforms' },
+          el(
+            'div',
+            { className: 'section-intro' },
+            el('h2', { className: 'heading-lg' }, 'iPhone Home Screen App & Web Workspace'),
+            el(
+              'p',
+              { className: 'section-intro-desc' },
+              'Use DueToday in any browser on your laptop or add it directly to your iPhone Home Screen as a full-screen app.'
+            )
+          ),
+          el(
+            'div',
+            { className: 'platform-grid platform-grid-two' },
+            renderIosCard({ platform, onOpenIosGuide }),
+            renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo })
+          )
+        )
+      ];
     } else if (pageId === 'faq') {
       bodyNodes = [renderFaqSection()];
     } else if (pageId === 'privacy') {
@@ -506,22 +790,89 @@ export function renderLandingHub({
     ];
   };
 
+  function clearPageTransitionClasses() {
+    if (!mainEl) return;
+    mainEl.classList.remove(
+      'is-page-exiting-forward',
+      'is-page-exiting-back',
+      'is-page-entering-forward',
+      'is-page-entering-back'
+    );
+  }
+
   function navigateLandingPage(pageId) {
-    const validPage =
-      pageId && ['features', 'canvas-setup', 'platforms', 'faq', 'privacy', 'terms', 'accessibility'].includes(pageId)
-        ? pageId
-        : null;
-    activeLandingPage = validPage;
+    const validPage = pageId && VALID_LANDING_PAGES.has(pageId) ? pageId : null;
+    const prevPage = activeLandingPage;
+    setOpenDropdown(null);
     setMobileMenuOpen(false);
+
+    if (validPage === prevPage) {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+      }
+      return;
+    }
+
+    const isReturningHome = validPage === null;
+    activeLandingPage = validPage;
     syncNavActiveState();
-    if (mainEl) {
+
+    if (!mainEl) {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      return;
+    }
+
+    navTransitionToken += 1;
+    const token = navTransitionToken;
+    if (pageExitTimer !== null) {
+      clearTimeout(pageExitTimer);
+      pageExitTimer = null;
+    }
+    if (pageEnterCleanupTimer !== null) {
+      clearTimeout(pageEnterCleanupTimer);
+      pageEnterCleanupTimer = null;
+    }
+
+    const applyPageSwap = (animateEnter) => {
+      if (token !== navTransitionToken || !mainEl) return;
+      clearPageTransitionClasses();
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
       mainEl.focus({ preventScroll: true });
+
+      if (animateEnter) {
+        const enterClass = isReturningHome ? 'is-page-entering-back' : 'is-page-entering-forward';
+        void mainEl.offsetWidth;
+        mainEl.classList.add(enterClass);
+        const finishEnter = () => {
+          if (token !== navTransitionToken || !mainEl) return;
+          mainEl.classList.remove(enterClass);
+          if (pageEnterCleanupTimer !== null) {
+            clearTimeout(pageEnterCleanupTimer);
+            pageEnterCleanupTimer = null;
+          }
+        };
+        mainEl.addEventListener('animationend', finishEnter, { once: true });
+        pageEnterCleanupTimer = setTimeout(finishEnter, 380);
+      }
+    };
+
+    if (prefersReducedMotion()) {
+      applyPageSwap(false);
+      return;
     }
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
+
+    clearPageTransitionClasses();
+    mainEl.classList.add(isReturningHome ? 'is-page-exiting-back' : 'is-page-exiting-forward');
+    pageExitTimer = setTimeout(() => {
+      pageExitTimer = null;
+      applyPageSwap(true);
+    }, 130);
   }
 
   navLinksEl = el(
@@ -532,22 +883,120 @@ export function renderLandingHub({
       'aria-label': 'Section navigation'
     },
     ...LANDING_NAV_ITEMS.map((item) => {
-      const link = el(
-        'a',
+      const panelId = `landing-nav-panel-${item.id}`;
+      const triggerEl = el(
+        'button',
         {
-          href: item.href,
+          type: 'button',
           className: 'landing-nav-link',
+          'aria-haspopup': 'true',
+          'aria-expanded': 'false',
+          'aria-controls': panelId,
+          onPointerdown: (e) => {
+            lastPointerType = e.pointerType || 'mouse';
+          },
           onClick: (e) => {
             e.preventDefault();
-            navigateLandingPage(item.id);
+            e.stopPropagation();
+            const isTouchOrMobile = !isDesktopNav() || lastPointerType === 'touch';
+            if (isTouchOrMobile) {
+              if (openDropdownId === item.id) {
+                navigateLandingPage(item.id);
+              } else {
+                setOpenDropdown(item.id);
+              }
+            } else {
+              navigateLandingPage(item.id);
+            }
           }
         },
-        item.label
+        el('span', { className: 'landing-nav-link-label' }, item.label),
+        el('span', { className: 'landing-nav-caret', 'aria-hidden': 'true' }, icon('chevronDown', 14))
       );
-      navLinkEls.set(item.id, link);
-      return link;
+
+      const optionNodes = item.options.map((opt) => {
+        const optBtn = el(
+          'button',
+          {
+            type: 'button',
+            className: 'landing-nav-option',
+            onClick: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              navigateLandingPage(opt.pageId);
+            }
+          },
+          el('span', { className: 'landing-nav-option-icon', 'aria-hidden': 'true' }, icon(opt.iconName, 17)),
+          el(
+            'span',
+            { className: 'landing-nav-option-copy' },
+            el('span', { className: 'landing-nav-option-title' }, opt.label),
+            el('span', { className: 'landing-nav-option-desc' }, opt.desc)
+          )
+        );
+        navOptionEls.push({ pageId: opt.pageId, el: optBtn });
+        return optBtn;
+      });
+
+      const panelEl = el(
+        'div',
+        {
+          id: panelId,
+          className: 'landing-nav-panel',
+          role: 'region',
+          'aria-label': `${item.label} pages`,
+          onPointerenter: (e) => {
+            if (e.pointerType === 'touch' || !isDesktopNav()) return;
+            cancelCloseDropdown();
+            if (openDropdownId !== item.id) {
+              setOpenDropdown(item.id);
+            }
+          },
+          onPointerleave: (e) => {
+            if (e.pointerType === 'touch' || !isDesktopNav()) return;
+            scheduleCloseDropdown();
+          }
+        },
+        el('div', { className: 'landing-nav-panel-inner' }, ...optionNodes)
+      );
+
+      const itemEl = el(
+        'div',
+        {
+          className: 'landing-nav-item',
+          dataset: { navId: item.id },
+          onPointerenter: (e) => {
+            if (e.pointerType === 'touch' || !isDesktopNav()) return;
+            setOpenDropdown(item.id);
+          },
+          onPointerleave: (e) => {
+            if (e.pointerType === 'touch' || !isDesktopNav()) return;
+            scheduleCloseDropdown();
+          },
+          onFocusin: () => {
+            if (isDesktopNav()) {
+              setOpenDropdown(item.id);
+            }
+          }
+        },
+        triggerEl,
+        panelEl
+      );
+
+      navLinkEls.set(item.id, triggerEl);
+      navItemEls.set(item.id, itemEl);
+      return itemEl;
     })
   );
+
+  navLinksEl.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!openDropdownId) return;
+      if (isDesktopNav() && navLinksEl && !navLinksEl.contains(document.activeElement)) {
+        setOpenDropdown(null);
+      }
+    }, 0);
+  });
 
   menuBtnEl = el(
     'button',
@@ -643,13 +1092,23 @@ export function renderLandingHub({
   );
 
   shellEl.addEventListener('click', (e) => {
-    if (!mobileMenuOpen) return;
+    if (!mobileMenuOpen && !openDropdownId) return;
     if (navLinksEl.contains(e.target) || menuBtnEl.contains(e.target)) return;
-    setMobileMenuOpen(false);
+    if (openDropdownId) setOpenDropdown(null);
+    if (mobileMenuOpen) setMobileMenuOpen(false);
   });
 
   shellEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && mobileMenuOpen) {
+    if (e.key !== 'Escape') return;
+    if (openDropdownId) {
+      const triggerToFocus = navLinkEls.get(openDropdownId);
+      setOpenDropdown(null);
+      if (triggerToFocus && isDesktopNav()) {
+        triggerToFocus.focus();
+      }
+      return;
+    }
+    if (mobileMenuOpen) {
       setMobileMenuOpen(false);
       menuBtnEl.focus();
     }
