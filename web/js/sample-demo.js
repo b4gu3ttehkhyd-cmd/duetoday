@@ -8,7 +8,7 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=120';
+} from './liquid-glass-nav.js?v=121';
 import {
   markScrollReveal,
   markStaggerItem,
@@ -596,7 +596,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 )
               : null
           ),
-          session.code ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.code) : null,
+          session.code ? el('span', { className: 'muted mono class-card-code', style: { fontSize: '12px' } }, session.code) : null,
           el('div', { className: 'item-meta' }, `${session.time} • ${session.room} • ${session.teacher}`)
         )
       ),
@@ -612,7 +612,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           }
         },
         icon('edit', 14),
-        'Edit'
+        el('span', { className: 'class-card-edit-label' }, 'Edit')
       )
     );
   }
@@ -2437,16 +2437,35 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
     const overlayModal = renderOverlayModal();
 
-    const workspaceShell = el(
-      'div',
-      { className: 'workspace-shell demo-workspace-shell' },
-      desktopRail,
-      main,
-      mobileNav,
-      overlayModal
-    );
-
-    root.replaceChildren(workspaceShell);
+    const existingShell =
+      root.firstElementChild && root.firstElementChild.matches('.demo-workspace-shell')
+        ? root.firstElementChild
+        : null;
+    if (existingShell) {
+      Array.from(existingShell.childNodes).forEach((node) => {
+        if (node !== mobileNav) node.remove();
+      });
+      if (mobileNav && mobileNav.parentElement === existingShell) {
+        existingShell.insertBefore(desktopRail, mobileNav);
+        existingShell.insertBefore(main, mobileNav);
+        if (overlayModal) existingShell.appendChild(overlayModal);
+      } else {
+        existingShell.appendChild(desktopRail);
+        existingShell.appendChild(main);
+        existingShell.appendChild(mobileNav);
+        if (overlayModal) existingShell.appendChild(overlayModal);
+      }
+    } else {
+      const workspaceShell = el(
+        'div',
+        { className: 'workspace-shell demo-workspace-shell' },
+        desktopRail,
+        main,
+        mobileNav,
+        overlayModal
+      );
+      root.replaceChildren(workspaceShell);
+    }
     main.scrollTop = prevScrollTop;
 
     if (preserveSearchFocus) {

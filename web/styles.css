@@ -9441,6 +9441,9 @@ html.cts-capturing-clean .ai-screen-dock {
   display: flex;
   width: 100%;
   height: 100%;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
   -webkit-mask-image: linear-gradient(
     90deg,
     #000 0,
@@ -9479,6 +9482,11 @@ html.cts-capturing-clean .ai-screen-dock {
   font-weight: 600;
   cursor: pointer;
   outline: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .lg-dock-tab:focus-visible {
@@ -12781,6 +12789,10 @@ body::-webkit-scrollbar,
 }
 
 /* Mobile Sticky CTA Bar & True ~360px Mobile Header Polish */
+.cta-label-compact {
+  display: none;
+}
+
 .mobile-sticky-cta {
   display: none;
 }
@@ -12791,12 +12803,45 @@ body::-webkit-scrollbar,
   }
 
   .landing-topbar {
-    padding: calc(8px + var(--safe-top)) calc(14px + var(--safe-right)) 8px calc(14px + var(--safe-left));
+    padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left));
   }
 
   .landing-nav {
     padding: 2px 0;
     gap: 8px;
+    width: 100%;
+  }
+
+  .landing-nav .brand-lockup {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 7px;
+    overflow: hidden;
+  }
+
+  .landing-nav .brand-text {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .landing-nav-actions {
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .landing-nav-actions .icon-btn {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+  }
+
+  .landing-nav-actions .btn-sm {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .brand-tagline {
@@ -12804,12 +12849,15 @@ body::-webkit-scrollbar,
   }
 
   .brand-icon {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
   }
 
   .brand-name {
-    font-size: 16px;
+    font-size: 15.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .hero-cta-row {
@@ -12870,6 +12918,14 @@ body::-webkit-scrollbar,
 }
 
 @media (max-width: 480px) {
+  .landing-open-ws-btn .cta-label-full {
+    display: none;
+  }
+
+  .landing-open-ws-btn .cta-label-compact {
+    display: inline;
+  }
+
   .mobile-sticky-cta-copy span {
     display: none;
   }
@@ -14013,18 +14069,18 @@ html.route-wiping body {
 
   .class-card-row {
     display: grid;
-    grid-template-columns: 4px minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 12px;
-    row-gap: 8px;
-    padding: 14px;
-    align-items: stretch;
+    grid-template-columns: 4px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 0;
+    padding: 9px 11px;
+    align-items: center;
   }
 
   .class-card-row > .accent-bar {
     grid-column: 1;
-    grid-row: 1 / -1;
-    min-height: 100%;
+    grid-row: 1;
+    min-height: 34px;
+    align-self: stretch;
   }
 
   .class-card-main-btn {
@@ -14035,34 +14091,71 @@ html.route-wiping body {
     align-items: flex-start;
   }
 
+  .class-card-row .item-body {
+    gap: 2px;
+  }
+
   .class-card-head {
-    flex-direction: column;
-    align-items: flex-start !important;
-    gap: 6px !important;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center !important;
+    gap: 3px 6px !important;
   }
 
   .class-card-row .item-title {
-    width: 100%;
-    font-size: 15.5px;
-    line-height: 1.28;
+    width: auto;
+    max-width: 100%;
+    font-size: 14px;
+    line-height: 1.2;
     word-break: normal;
     overflow-wrap: break-word;
-    hyphens: auto;
   }
 
   .class-card-badges {
     flex-wrap: wrap;
-    width: 100%;
-    gap: 6px;
+    width: auto;
+    gap: 4px;
+  }
+
+  .class-card-badges .badge,
+  .class-card-reminder-badge {
+    padding: 1px 6px;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .class-card-code {
+    display: none;
+  }
+
+  .class-card-reminder-badge {
+    margin-left: 0;
+  }
+
+  .class-card-row .item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    font-size: 11.5px;
+    line-height: 1.26;
   }
 
   .class-card-edit-btn {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: 3;
+    grid-row: 1;
     justify-self: end;
-    align-self: end;
-    min-height: 36px;
-    padding: 0 12px;
+    align-self: center;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 999px;
+  }
+
+  .class-card-edit-label {
+    display: none;
   }
 }
 

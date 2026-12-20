@@ -386,8 +386,14 @@ export function renderLandingHub({
     navActions.push(
       el(
         'button',
-        { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenWorkspace },
-        'Open Workspace'
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm landing-open-ws-btn',
+          'aria-label': 'Open Workspace',
+          onClick: onOpenWorkspace
+        },
+        el('span', { className: 'cta-label-full' }, 'Open Workspace'),
+        el('span', { className: 'cta-label-compact' }, 'Workspace')
       )
     );
   } else {

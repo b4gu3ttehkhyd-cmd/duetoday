@@ -1321,6 +1321,13 @@ function createLiquidGlassNavController(tabs) {
         vx = 0;
         dockWheelSettling = false;
       }
+    } else if (dragging) {
+      x = stepCriticallyDamped(x, tx, dt, 44);
+      w = stepCriticallyDamped(w, tw, dt, 28);
+      const bounds = getDockBounds();
+      if (bounds) {
+        x = Math.max(5, Math.min(dockW - w - 5, x));
+      }
     } else {
       const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
       vx += ax * dt;
@@ -1578,8 +1585,25 @@ function createLiquidGlassNavController(tabs) {
     });
   });
 
+  dock.addEventListener('dragstart', (e) => {
+    e.preventDefault();
+  });
+
+  dock.addEventListener(
+    'touchmove',
+    (e) => {
+      if ((dockPointerDown || dragging) && e.cancelable) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
   dock.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!initializedGeom) {
+      measureTabGeometry(true);
+    }
     cancelDockWheel();
     dockSuppressClickUntil = 0;
     dockPointerDown = true;
@@ -1604,6 +1628,7 @@ function createLiquidGlassNavController(tabs) {
       if (Math.abs(deltaTotal) <= 6) return;
       pointerMoved = true;
       dragging = true;
+      x = startBubbleX;
       try {
         dock.setPointerCapture(e.pointerId);
       } catch {
@@ -1613,6 +1638,11 @@ function createLiquidGlassNavController(tabs) {
     tx = Math.max(5, Math.min(Math.max(5, dock.clientWidth - w - 5), startBubbleX + deltaTotal));
     vx = (e.clientX - lastClientX) * 45;
     lastClientX = e.clientX;
+    if (reduceMotion) {
+      x = tx;
+    } else {
+      x += (tx - x) * 0.82;
+    }
 
     const nearest = findDockClosestIndex(tx + w * 0.5);
     const nearestBtn = tabButtons[nearest];

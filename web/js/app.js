@@ -96,7 +96,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=104';
+import { renderLandingHub } from './landing.js?v=105';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=17';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=19';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -160,7 +160,7 @@ import {
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=120';
+} from './liquid-glass-nav.js?v=121';
 import {
   markScrollReveal,
   markStaggerItem,
@@ -175,7 +175,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=114';
+} from './theme-studio.js?v=115';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
@@ -2649,7 +2649,35 @@ function openAdminPresenceModal() {
   refreshAdminPanel({ silent: false });
 }
 
+function getExternalMainWebsiteUrl() {
+  try {
+    const host = String(window.location.hostname || '').toLowerCase();
+    if (host === 'duetodays.com' || host === 'www.duetodays.com') {
+      return 'https://duetodays.com/';
+    }
+    return `${window.location.origin}/?view=website`;
+  } catch {
+    return 'https://duetodays.com/';
+  }
+}
+
+function openExternalMainWebsite() {
+  const url = getExternalMainWebsiteUrl();
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 function handleReturnToMainWebsite() {
+  if (platform.isStandalone) {
+    openExternalMainWebsite();
+    return;
+  }
   initialSwarmHandled = true;
   suppressSwarmIntroForCurrentLoad();
   playPageSwarmTransition(
@@ -3099,14 +3127,17 @@ function render() {
   } catch {
     // Ignore watchdog handoff errors
   }
-  appRoot.replaceChildren();
-
   if (state.demoMode) {
+    appRoot.replaceChildren();
     appRoot.appendChild(
       renderInteractiveDemoShell({
         theme: state.theme,
         onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
         onExitDemo: () => {
+          if (platform.isStandalone) {
+            openExternalMainWebsite();
+            return;
+          }
           initialSwarmHandled = true;
           suppressSwarmIntroForCurrentLoad();
           playPageSwarmTransition(
@@ -3136,6 +3167,7 @@ function render() {
   }
 
   if (state.showLanding || !state.user) {
+    appRoot.replaceChildren();
     const animateEnter = !landingAnimDone;
     landingAnimDone = true;
     appRoot.appendChild(
@@ -3227,7 +3259,17 @@ function render() {
     activeOverlayRubberBandDetach = null;
   }
 
-  appRoot.appendChild(renderWorkspaceShell(navAnim));
+  const existingShell =
+    appRoot.firstElementChild &&
+    appRoot.firstElementChild.matches('.workspace-shell:not(.demo-workspace-shell)')
+      ? appRoot.firstElementChild
+      : null;
+  if (!existingShell) {
+    appRoot.replaceChildren();
+    appRoot.appendChild(renderWorkspaceShell(navAnim));
+  } else {
+    renderWorkspaceShell(navAnim, existingShell);
+  }
 
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
@@ -3423,7 +3465,7 @@ function getDesktopRailSliderTrack() {
   return track;
 }
 
-function renderWorkspaceShell(navAnim) {
+function renderWorkspaceShell(navAnim, existingShell = null) {
   const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const railEmail = state.profile?.email || state.user?.email || '';
   const railInitial = (railName.trim()[0] || 'D').toUpperCase();
@@ -3650,6 +3692,22 @@ function renderWorkspaceShell(navAnim) {
   }
 
   const skipLink = el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content');
+  if (existingShell) {
+    Array.from(existingShell.childNodes).forEach((node) => {
+      if (node !== mobileNav) node.remove();
+    });
+    if (mobileNav && mobileNav.parentElement === existingShell) {
+      existingShell.insertBefore(skipLink, mobileNav);
+      existingShell.insertBefore(desktopRail, mobileNav);
+      existingShell.insertBefore(main, mobileNav);
+      if (fab) existingShell.insertBefore(fab, mobileNav);
+      if (assignmentDetailOverlay) existingShell.appendChild(assignmentDetailOverlay);
+      if (noteDetailOverlay) existingShell.appendChild(noteDetailOverlay);
+    } else {
+      appendNodes(existingShell, skipLink, desktopRail, main, fab, mobileNav, assignmentDetailOverlay, noteDetailOverlay);
+    }
+    return existingShell;
+  }
   return el(
     'div',
     { className: 'workspace-shell' },
@@ -4730,13 +4788,13 @@ function renderClassCard(session, showLiveStatus) {
               )
             : null
         ),
-        session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
+        session.courseCode ? el('span', { className: 'muted mono class-card-code', style: { fontSize: '12px' } }, session.courseCode) : null,
         el(
           'div',
           { className: 'item-meta' },
           el('span', {}, metaParts.join(' • ')),
           session.reminderEnabled
-            ? el('span', { className: 'badge badge-neutral', style: { marginLeft: '6px', fontSize: '11px' } }, icon('bell', 11), `${session.reminderMinutesBefore || 15}m`)
+            ? el('span', { className: 'badge badge-neutral class-card-reminder-badge' }, icon('bell', 11), `${session.reminderMinutesBefore || 15}m`)
             : null
         )
       )
@@ -4750,7 +4808,7 @@ function renderClassCard(session, showLiveStatus) {
         onClick: () => openModal({ type: 'class', session })
       },
       icon('edit', 14),
-      'Edit'
+      el('span', { className: 'class-card-edit-label' }, 'Edit')
     )
   );
 }
@@ -5796,14 +5854,32 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'div',
             { className: 'stack-sm', style: { gap: '2px' } },
             el('strong', { style: { fontSize: '14.5px' } }, 'Main Website'),
-            el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Return to the DueToday home page and platform downloads')
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '13px' } },
+              platform.isStandalone
+                ? 'Open the DueToday home page in Chrome or Safari'
+                : 'Return to the DueToday home page and platform downloads'
+            )
           ),
-          el(
-            'button',
-            { type: 'button', className: 'btn btn-outline btn-sm back-to-main-btn', onClick: handleReturnToMainWebsite },
-            icon('globe', 16),
-            'Back to Main Website'
-          )
+          platform.isStandalone
+            ? el(
+                'a',
+                {
+                  href: getExternalMainWebsiteUrl(),
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  className: 'btn btn-outline btn-sm back-to-main-btn'
+                },
+                icon('external', 16),
+                'Open Main Website'
+              )
+            : el(
+                'button',
+                { type: 'button', className: 'btn btn-outline btn-sm back-to-main-btn', onClick: handleReturnToMainWebsite },
+                icon('globe', 16),
+                'Back to Main Website'
+              )
         )
       ),
       'account:display'
@@ -7381,7 +7457,7 @@ function initMainTabSwipeGesture() {
     while (node && node !== appRoot) {
       if (
         node.matches(
-          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .chip-scroll, .theme-preset-strip, .chip-row'
+          '.mobile-bottom-nav-wrap, .lg-dock, .lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .chip-scroll, .theme-preset-strip, .chip-row'
         )
       ) {
         return true;
