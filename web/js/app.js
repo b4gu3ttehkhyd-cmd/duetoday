@@ -96,12 +96,12 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=100';
+import { renderLandingHub } from './landing.js?v=101';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=1';
+} from './swarm-intro.js?v=2';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=11';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=12';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,

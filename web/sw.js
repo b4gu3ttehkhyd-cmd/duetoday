@@ -1,14 +1,14 @@
-const CACHE_NAME = 'duetoday-shell-v159';
+const CACHE_NAME = 'duetoday-shell-v160';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
   './accessibility.html',
-  './styles.css?v=144',
+  './styles.css?v=145',
   './js/canonical-redirect.js?v=2',
   './js/boot-watchdog.js?v=1',
-  './js/app.js?v=171',
+  './js/app.js?v=172',
   './js/privacy-theme.js?v=1',
   './js/privacy-content.js?v=3',
   './js/privacy-modal.js?v=3',
@@ -31,8 +31,8 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=100',
-  './js/sample-demo.js?v=11',
+  './js/landing.js?v=101',
+  './js/sample-demo.js?v=12',
   './js/onboarding.js?v=2',
   './js/modals.js?v=108',
   './js/firebase.js?v=95',
@@ -40,8 +40,8 @@ const APP_SHELL_ASSETS = [
   './js/dom.js?v=86',
   './js/security-utils.js?v=2',
   './js/motion-effects.js?v=1',
-  './js/swarm-intro-core.js?v=1',
-  './js/swarm-intro.js?v=1',
+  './js/swarm-intro-core.js?v=2',
+  './js/swarm-intro.js?v=2',
   './js/android-springs.js?v=1',
   './js/rubber-band.js?v=1',
   './js/local-store.js?v=1',
@@ -59,6 +59,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_SHELL_ASSETS))
       .catch(() => {})
+      .then(() => self.skipWaiting())
   );
 });
 
