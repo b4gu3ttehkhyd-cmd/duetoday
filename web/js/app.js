@@ -98,6 +98,7 @@ import {
   withFirestoreTimeout
 } from './firebase.js?v=95';
 import { renderLandingHub } from './landing.js?v=100';
+import { startLandingSwarmIntro } from './swarm-intro.js?v=1';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -3165,6 +3166,9 @@ function render() {
         onOpenAccessibility: openAccessibilityModalWithLinks
       })
     );
+    if (animateEnter) {
+      startLandingSwarmIntro(appRoot);
+    }
     observeScrollReveals(appRoot, {
       scope: 'landing',
       controllerId: 'landing-main',

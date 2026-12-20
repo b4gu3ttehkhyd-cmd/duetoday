@@ -284,6 +284,7 @@ export function applyCustomThemePalette(palette) {
   const mode = isLight ? 'light' : 'dark';
   const root = document.documentElement;
   root.setAttribute('data-theme', mode);
+  root.classList.toggle('dark', mode === 'dark');
 
   const surface = isLight ? mixHex(safe.bgHex, '#FFFFFF', 0.72) : mixHex(safe.bgHex, '#FFFFFF', 0.068);
   const surfaceVariant = isLight ? mixHex(safe.bgHex, '#0E0E12', 0.06) : mixHex(safe.bgHex, '#FFFFFF', 0.115);
