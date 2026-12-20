@@ -4,7 +4,7 @@ import {
   normalizeWheelDelta,
   resolveHorizontalContainerWheelDelta,
   stepCriticallyDamped
-} from './wheel-scroll.js?v=2';
+} from './wheel-scroll.js?v=3';
 import { createWheelInputClassifier } from './rubber-band.js?v=1';
 
 /**
@@ -2348,8 +2348,16 @@ function attachLiquidGlassSlider(track) {
   }
 
   function handleSliderWheel(e) {
-    if (!track.isConnected || dragging || track.dataset.lgDisabled === '1') return false;
+    if (!track.isConnected || track.dataset.lgDisabled === '1') return false;
     if (e.defaultPrevented || e.ctrlKey) return false;
+    if (dragging) {
+      if (!isVertical && (Math.abs(e.deltaX) > 0 || Math.abs(e.deltaY) > 0)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
+      }
+      return false;
+    }
     if (!initialized && !measureTarget(false)) return false;
 
     const range = getUnlockedSliderRange();
@@ -2371,9 +2379,14 @@ function attachLiquidGlassSlider(track) {
       x <= range.minPos + 1.2 &&
       (!existing?.active || existing.targetPos <= range.minPos + 0.5);
 
-    // Release wheel at start/end so the page or container scrolls normally instead of trapping the wheel
     if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
       clearWheelState();
+      // Keep horizontal sliders from leaking scroll into the vertical page/screen underneath
+      if (!isVertical) {
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
+      }
       return false;
     }
 

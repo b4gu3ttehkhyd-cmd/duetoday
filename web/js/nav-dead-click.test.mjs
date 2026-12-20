@@ -1123,7 +1123,7 @@ test('Horizontal segmented slider (To Do / All / Done): live drag, vertical & ho
     _isImmediateStopped: () => false
   };
   buttons[2].dispatchEvent(atEndVert);
-  assert.equal(atEndVert.defaultPrevented, false, 'Vertical wheel down at Done must pass through to page scroll');
+  assert.equal(atEndVert.defaultPrevented, true, 'Vertical wheel down at Done must stay contained and never scroll the page');
   assert.equal(active, 'done');
 
   // Step back to All so horizontal swipe test can verify All -> To Do

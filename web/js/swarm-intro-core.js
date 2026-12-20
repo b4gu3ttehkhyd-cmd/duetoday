@@ -10,7 +10,7 @@
 export const SWARM_SESSION_KEY = 'duetoday_swarm_intro_seen_v1';
 export const SWARM_HARD_RELOAD_INTENT_KEY = 'duetoday_hard_reload_intent_v1';
 export const SWARM_HAD_SW_KEY = 'duetoday_had_sw_v1';
-export const DEFAULT_QUICK_RELOAD_DURATION_MS = 1650;
+export const DEFAULT_QUICK_RELOAD_DURATION_MS = 1350;
 export const DEFAULT_SHORT_DURATION_MS = 3200;
 export const DEFAULT_FULLPAGE_DURATION_MS = 5600;
 export const DEFAULT_FADE_OUT_MS = 400;
@@ -155,6 +155,10 @@ export function detectHardReloadFromSignals({
 
   // Signal 2: W3C Service Worker bypass — controller existed before reload, bypassed now
   if (hadSwControllerPreviously && !hasSwControllerNow) return true;
+
+  // If a Service Worker actively controls this reload (and no hard-reload shortcut was captured),
+  // W3C Service Worker semantics guarantee it was a normal reload — never a hard reload.
+  if (hasSwControllerNow) return false;
 
   // Signal 3: Document + static subresource cache-bypass check
   const docWasCachedOr304 =

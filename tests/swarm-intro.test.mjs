@@ -9,7 +9,9 @@ import {
   MIN_CURSORS,
   MAX_CURSORS,
   detectColorScheme,
+  detectHardReloadFromSignals,
   getMonochromePalette,
+  resolveSwarmIntroMode,
   shouldPlaySwarmIntro,
   selectSwarmTargets,
   buildAlignmentGuides,
@@ -76,6 +78,61 @@ test('shouldPlaySwarmIntro replays on every fresh page load while respecting red
   assert.equal(shouldPlaySwarmIntro({ reducedMotion: false, alreadyPlayedThisLoad: false, search: '?skipIntro=1' }), false);
   assert.equal(shouldPlaySwarmIntro({ reducedMotion: false, alreadyPlayedThisLoad: true, search: '?swarm=1' }), true);
   assert.equal(shouldPlaySwarmIntro({ reducedMotion: false, alreadyPlayedThisLoad: true, forceReplay: true }), true);
+});
+
+test('detectHardReloadFromSignals treats SW-controlled normal reloads as short (non-scrolling) even with fresh 200 assets', () => {
+  const networkAssets = [
+    { transferSize: 4200, encodedBodySize: 4000, decodedBodySize: 12000, responseStatus: 200 },
+    { transferSize: 8400, encodedBodySize: 8000, decodedBodySize: 24000, responseStatus: 200 }
+  ];
+  assert.equal(
+    detectHardReloadFromSignals({
+      navType: 'reload',
+      hadHardReloadShortcut: false,
+      hadSwControllerPreviously: true,
+      hasSwControllerNow: true,
+      docTransferSize: 3200,
+      docEncodedBodySize: 3000,
+      docResponseStatus: 200,
+      staticResources: networkAssets
+    }),
+    false
+  );
+  assert.equal(
+    resolveSwarmIntroMode({
+      navType: 'reload',
+      hadHardReloadShortcut: false,
+      hadSwControllerPreviously: true,
+      hasSwControllerNow: true,
+      docTransferSize: 3200,
+      docEncodedBodySize: 3000,
+      docResponseStatus: 200,
+      staticResources: networkAssets
+    }),
+    'short'
+  );
+  assert.equal(
+    resolveSwarmIntroMode({
+      navType: 'reload',
+      hadHardReloadShortcut: false,
+      hadSwControllerPreviously: true,
+      hasSwControllerNow: false,
+      docTransferSize: 3200,
+      docEncodedBodySize: 3000,
+      docResponseStatus: 200,
+      staticResources: networkAssets
+    }),
+    'full'
+  );
+  assert.equal(
+    resolveSwarmIntroMode({
+      navType: 'reload',
+      hadHardReloadShortcut: true,
+      hadSwControllerPreviously: true,
+      hasSwControllerNow: true
+    }),
+    'full'
+  );
 });
 
 test('selectSwarmTargets distributes targets across full landing page height bands without starving lower sections', () => {

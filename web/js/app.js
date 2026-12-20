@@ -96,12 +96,12 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=102';
+import { renderLandingHub } from './landing.js?v=103';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=3';
+} from './swarm-intro.js?v=4';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=14';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=15';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -160,14 +160,14 @@ import {
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=119';
+} from './liquid-glass-nav.js?v=120';
 import {
   markScrollReveal,
   markStaggerItem,
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=3';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -175,7 +175,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=113';
+} from './theme-studio.js?v=114';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
@@ -3284,6 +3284,76 @@ function staggerNode(node, idx, enabled) {
 }
 
 let persistentDesktopRailSlider = null;
+let persistentDesktopRailBrandBtn = null;
+
+function createInlineBrandIconSvg(prefix = 'dtRail') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 512 512');
+  svg.setAttribute('width', '36');
+  svg.setAttribute('height', '36');
+  svg.setAttribute('class', 'brand-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.display = 'block';
+  svg.innerHTML = `<defs>
+    <linearGradient id="${prefix}GlassCore" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#4A4A58" stop-opacity="0.92"/>
+      <stop offset="42%" stop-color="#14141C" stop-opacity="0.96"/>
+      <stop offset="82%" stop-color="#282834" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#EAEAF4" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="${prefix}CrystalRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="40%" stop-color="#B8B8C8" stop-opacity="0.72"/>
+      <stop offset="72%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="${prefix}TopSpec" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="${prefix}CausticGlow" cx="43%" cy="76%" r="36%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="${prefix}OpticBloom" x="-24%" y="-24%" width="148%" height="148%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#FFFFFF" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+  <ellipse cx="220" cy="396" rx="112" ry="38" fill="url(#${prefix}CausticGlow)"/>
+  <path d="M114 274 L214 374 L402 152" fill="none" stroke="#08080C" stroke-opacity="0.55" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M114 274 L214 374 L402 152" fill="none" stroke="url(#${prefix}CrystalRim)" stroke-width="102" stroke-linecap="round" stroke-linejoin="round" filter="url(#${prefix}OpticBloom)"/>
+  <path d="M114 274 L214 374 L402 152" fill="none" stroke="url(#${prefix}GlassCore)" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M106 258 L214 358 L392 142" fill="none" stroke="url(#${prefix}TopSpec)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M138 308 L214 384 L388 182" fill="none" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return svg;
+}
+
+function getDesktopRailBrandButton() {
+  if (!persistentDesktopRailBrandBtn) {
+    persistentDesktopRailBrandBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'brand-lockup brand-link brand-btn',
+        'aria-label': 'DueToday — Back to landing page',
+        title: 'Back to landing page',
+        style: { padding: '2px 6px' },
+        onClick: handleReturnToMainWebsite
+      },
+      createInlineBrandIconSvg('dtRail'),
+      el(
+        'div',
+        { className: 'brand-text' },
+        el('span', { className: 'brand-name' }, 'DueToday'),
+        el('span', { className: 'brand-tagline' }, 'Academic Planner')
+      )
+    );
+  }
+  return persistentDesktopRailBrandBtn;
+}
 
 function handleDesktopRailWheel(e) {
   if (state.modal || e.defaultPrevented || e.ctrlKey) return;
@@ -3364,24 +3434,7 @@ function renderWorkspaceShell(navAnim) {
     el(
       'div',
       {},
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'brand-lockup brand-link brand-btn',
-          'aria-label': 'DueToday — Back to landing page',
-          title: 'Back to landing page',
-          style: { padding: '2px 6px' },
-          onClick: handleReturnToMainWebsite
-        },
-        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '36', height: '36' }),
-        el(
-          'div',
-          { className: 'brand-text' },
-          el('span', { className: 'brand-name' }, 'DueToday'),
-          el('span', { className: 'brand-tagline' }, 'Academic Planner')
-        )
-      ),
+      getDesktopRailBrandButton(),
       el(
         'nav',
         { className: 'rail-nav-list' },

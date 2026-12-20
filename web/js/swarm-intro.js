@@ -29,7 +29,7 @@ import {
   resolveSwarmIntroMode,
   selectSwarmTargets,
   stepSpring2D
-} from './swarm-intro-core.js?v=2';
+} from './swarm-intro-core.js?v=3';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HARD_RELOAD_INTENT_TTL_MS = 10000;

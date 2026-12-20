@@ -233,9 +233,9 @@ function bindRangeCancelListeners(input) {
   input.addEventListener('keydown', cancel, { passive: true });
 }
 
-function handleRangeInputWheel(input, e) {
+function handleRangeInputWheel(input, e, isTrackpad = false) {
   if (input.disabled || input.readOnly) return false;
-  const normPx = normalizeWheelDelta(e, 'x');
+  const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
   if (!normPx) return false;
 
   const min = input.min !== '' && Number.isFinite(Number(input.min)) ? Number(input.min) : 0;
@@ -249,12 +249,16 @@ function handleRangeInputWheel(input, e) {
   const effectivePos = existing ? existing.current : currentDomVal;
   const effectiveTarget = existing ? existing.target : currentDomVal;
 
-  // Release wheel at boundaries so normal page scrolling is never trapped
+  // Keep scrolling over a horizontal range slider from scrolling the page underneath at min/max
   if (normPx > 0 && effectivePos >= max - 1e-6 && effectiveTarget >= max - 1e-6) {
-    return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
   }
   if (normPx < 0 && effectivePos <= min + 1e-6 && effectiveTarget <= min + 1e-6) {
-    return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
   }
 
   e.preventDefault();
@@ -379,9 +383,17 @@ function handlePlainSegmentedWheel(container, e, isTrackpad = false) {
   const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
   if (!normPx) return false;
 
-  // Release wheel at boundaries so normal page/modal scrolling is never trapped
-  if (normPx > 0 && activeIdx >= buttons.length - 1) return false;
-  if (normPx < 0 && activeIdx <= 0) return false;
+  // Keep scrolling over a horizontal segmented slider from scrolling the page underneath at start/end
+  if (normPx > 0 && activeIdx >= buttons.length - 1) {
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  if (normPx < 0 && activeIdx <= 0) {
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
 
   e.preventDefault();
   e.stopPropagation();
@@ -630,30 +642,23 @@ function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
   const pushingPastRight = atRight && normPx > 0;
   const pullingOpposite = (rb.offset > 0 && normPx > 0) || (rb.offset < 0 && normPx < 0);
 
-  // Trackpad scrolling gets normal horizontal scrolling with NO rubber-band overscroll.
+  // Trackpad scrolling gets normal horizontal scrolling with NO rubber-band overscroll
+  // and never leaks into scrolling the vertical screen underneath.
   if (isTrackpad) {
     if (rb.offset !== 0) {
       rb.snapZero();
     }
     if (pushingPastLeft || pushingPastRight) {
       cancelScrollAnim(container);
-      if (isHorizontalGesture) {
-        // Prevent browser horizontal overscroll/back-swipe bounce while keeping zero rubber-band
-        e.preventDefault();
-        e.stopPropagation();
-        return true;
-      }
-      // Vertical wheel at the start/end must release so page scrolling is never trapped
-      return false;
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
     }
   } else {
-    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll on horizontal gestures,
-    // and releases vertical wheel scrolling at bounds so page scrolling is never trapped.
+    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll at bounds
+    // and never leaks into scrolling the vertical screen underneath.
     if (pushingPastLeft || pushingPastRight) {
       cancelScrollAnim(container);
-      if (!isHorizontalGesture && !pullingOpposite) {
-        return false;
-      }
       e.preventDefault();
       e.stopPropagation();
       const impulse = Math.max(-56, Math.min(56, -normPx * 0.42));
@@ -1056,7 +1061,7 @@ export function initGlobalHoverWheelScrolling() {
         ? target
         : target.closest('.theme-slider-row')?.querySelector('input[type="range"]');
       if (rangeInput) {
-        handleRangeInputWheel(rangeInput, e);
+        handleRangeInputWheel(rangeInput, e, isTrackpad);
         return;
       }
 
