@@ -4,8 +4,32 @@ import { markScrollReveal } from './scroll-reveal.js?v=2';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
 import { handleTermsLinkClick } from './terms-modal.js?v=1';
 import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
+import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
+import { buildTermsContentNodes } from './terms-content.js?v=1';
+import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
+let activeLandingPage = null;
+
+const LANDING_NAV_ITEMS = [
+  { id: 'features', label: 'Features', href: '#features' },
+  { id: 'canvas-setup', label: 'Canvas Setup', href: '#canvas-setup' },
+  { id: 'platforms', label: 'Platforms', href: '#get-app' },
+  { id: 'faq', label: 'FAQ', href: '#faq' },
+  { id: 'privacy', label: 'Privacy', href: '#privacy' },
+  { id: 'terms', label: 'Terms', href: '#terms' }
+];
+
+function clearScrollRevealPending(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  if (root.classList?.contains('sr-pending')) {
+    root.classList.remove('sr-pending');
+  }
+  const nodes = root.querySelectorAll('.sr-pending');
+  for (let i = 0; i < nodes.length; i++) {
+    nodes[i].classList.remove('sr-pending');
+  }
+}
 
 function resolveApkDownload(buildInfo) {
   const apkFilename = 'DueToday.apk';
@@ -259,67 +283,76 @@ export function renderLandingHub({
     );
   }
 
-  return el(
-    'div',
-    { className: 'landing-shell', id: 'top' },
-    el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content'),
+  const navLinkEls = new Map();
+  let mobileMenuOpen = false;
+  let shellEl = null;
+  let mainEl = null;
+  let navLinksEl = null;
+  let menuBtnEl = null;
+
+  const setMobileMenuOpen = (open) => {
+    mobileMenuOpen = Boolean(open);
+    if (navLinksEl) navLinksEl.classList.toggle('is-open', mobileMenuOpen);
+    if (menuBtnEl) {
+      menuBtnEl.setAttribute('aria-expanded', String(mobileMenuOpen));
+      menuBtnEl.setAttribute('aria-label', mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu');
+      menuBtnEl.replaceChildren(icon(mobileMenuOpen ? 'close' : 'menu', 18));
+    }
+  };
+
+  const syncNavActiveState = () => {
+    navLinkEls.forEach((linkEl, id) => {
+      const isActive = activeLandingPage === id;
+      linkEl.classList.toggle('is-active', isActive);
+      if (isActive) {
+        linkEl.setAttribute('aria-current', 'page');
+      } else {
+        linkEl.removeAttribute('aria-current');
+      }
+    });
+  };
+
+  const renderPlatformsSection = () =>
     el(
-      'header',
-      { className: 'landing-topbar' },
-      el(
-        'div',
-        { className: 'landing-nav' },
-        el(
-          'a',
-          { href: '#top', className: 'brand-lockup brand-link' },
-          el('img', { src: './icons/icon.svg', alt: 'DueToday icon', className: 'brand-icon', width: '38', height: '38' }),
-          el(
-            'div',
-            { className: 'brand-text' },
-            el('span', { className: 'brand-name' }, 'DueToday'),
-            el('span', { className: 'brand-tagline' }, 'Academic Planner')
-          )
-        ),
-        el(
-          'nav',
-          { className: 'landing-nav-links', 'aria-label': 'Section navigation' },
-          el('a', { href: '#features', className: 'landing-nav-link' }, 'Features'),
-          el('a', { href: '#canvas-setup', className: 'landing-nav-link' }, 'Canvas Setup'),
-          el('a', { href: '#get-app', className: 'landing-nav-link' }, 'Platforms'),
-          el('a', { href: '#faq', className: 'landing-nav-link' }, 'FAQ'),
-          el(
-            'a',
-            {
-              href: './privacy.html',
-              className: 'landing-nav-link',
-              onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
-            },
-            'Privacy'
-          ),
-          el(
-            'a',
-            {
-              href: './terms.html',
-              className: 'landing-nav-link',
-              onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
-            },
-            'Terms'
-          )
-        ),
-        el('div', { className: 'landing-nav-actions' }, ...navActions)
-      )
-    ),
-    el(
-      'main',
-      { id: 'main-content', tabIndex: '-1', className: 'landing-inner' },
-      ...callouts,
+      'section',
+      { id: 'get-app', className: 'landing-section', 'aria-label': 'Download and install options' },
       markScrollReveal(
         el(
           'div',
-          { className: 'hero-stage' },
+          { className: 'section-intro' },
+          el('h2', { className: 'heading-lg' }, 'Available on every device you study with'),
           el(
-            'section',
-            { className: 'hero-card', 'aria-label': 'Product overview' },
+            'p',
+            { className: 'section-intro-desc' },
+            'Start on your laptop in class and pick up right where you left off on Android or your iPhone Home Screen. One account keeps everything in sync.'
+          )
+        ),
+        'landing:platforms-intro'
+      ),
+      el(
+        'div',
+        { className: 'platform-grid' },
+        markScrollReveal(
+          renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }),
+          'landing:platform:android'
+        ),
+        markScrollReveal(renderIosCard({ platform, onOpenIosGuide }), 'landing:platform:ios'),
+        markScrollReveal(
+          renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo }),
+          'landing:platform:web'
+        )
+      )
+    );
+
+  const buildHomeMainNodes = () => [
+    ...callouts,
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'hero-stage' },
+        el(
+          'section',
+          { className: 'hero-card', 'aria-label': 'Product overview' },
           el(
             'div',
             { className: 'hero-grid' },
@@ -357,52 +390,228 @@ export function renderLandingHub({
         renderHeroTrustStrip()
       ),
       'landing:hero'
-      ),
-      renderFeaturesSection(),
-      renderInteractiveMotionShowcase({ onOpenDemo }),
-      renderWorkflowSection(),
-      renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
+    ),
+    renderFeaturesSection(),
+    renderInteractiveMotionShowcase({ onOpenDemo }),
+    renderWorkflowSection(),
+    renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
+    renderPlatformsSection(),
+    renderCommunityAndChangelogSection({ onOpenFeedback }),
+    renderFaqSection(),
+    renderClosingCtaSection({
+      user,
+      firebaseReady,
+      onGetStarted: handleGetStarted,
+      onOpenDemo,
+      onOpenWorkspace
+    }),
+    renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
+  ];
+
+  const buildSubpageMainNodes = (pageId) => {
+    const backBar = el(
+      'div',
+      { className: 'landing-subpage-bar' },
       el(
-        'section',
-        { id: 'get-app', className: 'landing-section', 'aria-label': 'Download and install options' },
-        markScrollReveal(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-sm landing-subpage-back-btn',
+          onClick: () => navigateLandingPage(null)
+        },
+        icon('back', 16),
+        'Back to home'
+      )
+    );
+
+    let bodyNodes = [];
+    if (pageId === 'features') {
+      bodyNodes = [
+        renderFeaturesSection(),
+        renderInteractiveMotionShowcase({ onOpenDemo }),
+        renderWorkflowSection()
+      ];
+    } else if (pageId === 'canvas-setup') {
+      bodyNodes = [
+        renderCanvasWalkthroughSection({
+          onOpenPrivacy: () => navigateLandingPage('privacy'),
+          onOpenTerms: () => navigateLandingPage('terms'),
+          onOpenAccessibility: () => navigateLandingPage('accessibility')
+        })
+      ];
+    } else if (pageId === 'platforms') {
+      bodyNodes = [renderPlatformsSection()];
+    } else if (pageId === 'faq') {
+      bodyNodes = [renderFaqSection()];
+    } else if (pageId === 'privacy') {
+      bodyNodes = [
+        el(
+          'article',
+          { className: 'card landing-legal-page' },
+          ...buildPrivacyContentNodes({
+            el,
+            icon,
+            mode: 'page',
+            headingId: 'landing-privacy-title',
+            subtitleId: 'landing-privacy-subtitle'
+          })
+        )
+      ];
+    } else if (pageId === 'terms') {
+      bodyNodes = [
+        el(
+          'article',
+          { className: 'card landing-legal-page' },
+          ...buildTermsContentNodes({
+            el,
+            mode: 'page',
+            headingId: 'landing-terms-title',
+            subtitleId: 'landing-terms-subtitle',
+            onOpenPrivacy: () => navigateLandingPage('privacy'),
+            onOpenAccessibility: () => navigateLandingPage('accessibility')
+          })
+        )
+      ];
+    } else if (pageId === 'accessibility') {
+      bodyNodes = [
+        el(
+          'article',
+          { className: 'card landing-legal-page' },
+          ...buildAccessibilityContentNodes({
+            el,
+            icon,
+            mode: 'page',
+            headingId: 'landing-accessibility-title',
+            subtitleId: 'landing-accessibility-subtitle',
+            onOpenPrivacy: () => navigateLandingPage('privacy'),
+            onOpenTerms: () => navigateLandingPage('terms'),
+            onOpenFeedback
+          })
+        )
+      ];
+    }
+
+    return [
+      el('div', { className: 'landing-subpage-view' }, backBar, ...bodyNodes),
+      renderSiteFooter({
+        buildInfo,
+        apkUrl,
+        apkFilename,
+        appVersion,
+        onOpenFeedback,
+        onOpenPrivacy: () => navigateLandingPage('privacy'),
+        onOpenTerms: () => navigateLandingPage('terms'),
+        onOpenAccessibility: () => navigateLandingPage('accessibility')
+      })
+    ];
+  };
+
+  function navigateLandingPage(pageId) {
+    const validPage =
+      pageId && ['features', 'canvas-setup', 'platforms', 'faq', 'privacy', 'terms', 'accessibility'].includes(pageId)
+        ? pageId
+        : null;
+    activeLandingPage = validPage;
+    setMobileMenuOpen(false);
+    syncNavActiveState();
+    if (mainEl) {
+      mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
+      clearScrollRevealPending(mainEl);
+      mainEl.focus({ preventScroll: true });
+    }
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }
+
+  navLinksEl = el(
+    'nav',
+    {
+      id: 'landing-nav-dropdown',
+      className: 'landing-nav-links',
+      'aria-label': 'Section navigation'
+    },
+    ...LANDING_NAV_ITEMS.map((item) => {
+      const link = el(
+        'a',
+        {
+          href: item.href,
+          className: 'landing-nav-link',
+          onClick: (e) => {
+            e.preventDefault();
+            navigateLandingPage(item.id);
+          }
+        },
+        item.label
+      );
+      navLinkEls.set(item.id, link);
+      return link;
+    })
+  );
+
+  menuBtnEl = el(
+    'button',
+    {
+      type: 'button',
+      className: 'icon-btn landing-nav-menu-btn',
+      'aria-expanded': 'false',
+      'aria-controls': 'landing-nav-dropdown',
+      'aria-label': 'Open navigation menu',
+      onClick: (e) => {
+        e.stopPropagation();
+        setMobileMenuOpen(!mobileMenuOpen);
+      }
+    },
+    icon('menu', 18)
+  );
+
+  syncNavActiveState();
+
+  mainEl = el(
+    'main',
+    { id: 'main-content', tabIndex: '-1', className: 'landing-inner' },
+    ...(activeLandingPage ? buildSubpageMainNodes(activeLandingPage) : buildHomeMainNodes())
+  );
+
+  if (activeLandingPage) {
+    clearScrollRevealPending(mainEl);
+  }
+
+  shellEl = el(
+    'div',
+    { className: 'landing-shell', id: 'top' },
+    el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content'),
+    el(
+      'header',
+      { className: 'landing-topbar' },
+      el(
+        'div',
+        { className: 'landing-nav' },
+        el(
+          'a',
+          {
+            href: '#top',
+            className: 'brand-lockup brand-link',
+            onClick: (e) => {
+              if (activeLandingPage) {
+                e.preventDefault();
+                navigateLandingPage(null);
+              }
+            }
+          },
+          el('img', { src: './icons/icon.svg', alt: 'DueToday icon', className: 'brand-icon', width: '38', height: '38' }),
           el(
             'div',
-            { className: 'section-intro' },
-            el('h2', { className: 'heading-lg' }, 'Available on every device you study with'),
-            el(
-              'p',
-              { className: 'section-intro-desc' },
-              'Start on your laptop in class and pick up right where you left off on Android or your iPhone Home Screen. One account keeps everything in sync.'
-            )
-          ),
-          'landing:platforms-intro'
-        ),
-        el(
-          'div',
-          { className: 'platform-grid' },
-          markScrollReveal(
-            renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }),
-            'landing:platform:android'
-          ),
-          markScrollReveal(renderIosCard({ platform, onOpenIosGuide }), 'landing:platform:ios'),
-          markScrollReveal(
-            renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo }),
-            'landing:platform:web'
+            { className: 'brand-text' },
+            el('span', { className: 'brand-name' }, 'DueToday'),
+            el('span', { className: 'brand-tagline' }, 'Academic Planner')
           )
-        )
-      ),
-      renderCommunityAndChangelogSection({ onOpenFeedback }),
-      renderFaqSection(),
-      renderClosingCtaSection({
-        user,
-        firebaseReady,
-        onGetStarted: handleGetStarted,
-        onOpenDemo,
-        onOpenWorkspace
-      }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
+        ),
+        navLinksEl,
+        el('div', { className: 'landing-nav-actions' }, menuBtnEl, ...navActions)
+      )
     ),
+    mainEl,
     !user
       ? el(
           'div',
@@ -432,6 +641,21 @@ export function renderLandingHub({
         )
       : null
   );
+
+  shellEl.addEventListener('click', (e) => {
+    if (!mobileMenuOpen) return;
+    if (navLinksEl.contains(e.target) || menuBtnEl.contains(e.target)) return;
+    setMobileMenuOpen(false);
+  });
+
+  shellEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && mobileMenuOpen) {
+      setMobileMenuOpen(false);
+      menuBtnEl.focus();
+    }
+  });
+
+  return shellEl;
 }
 
 function renderHeroTrustStrip() {
