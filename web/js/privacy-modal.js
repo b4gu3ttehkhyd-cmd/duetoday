@@ -1,6 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=3';
-import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=2';
 
 /**
  * Instant in-page Privacy & Security dialog mounted on a dedicated top-layer root

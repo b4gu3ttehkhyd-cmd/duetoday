@@ -3,7 +3,7 @@ import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
 } from './accessibility-content.js?v=2';
-import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=2';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',

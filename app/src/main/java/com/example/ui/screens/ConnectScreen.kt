@@ -84,6 +84,7 @@ import com.example.data.security.UrlSecurityValidator
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.components.swarmTarget
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
@@ -168,6 +169,7 @@ fun ConnectScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(176.dp)
+                    .swarmTarget(id = "connect_hero_banner", cornerDp = 24f)
                     .staggeredEntrance(index = 0)
                     .clip(MaterialTheme.shapes.large)
             ) {
@@ -212,6 +214,7 @@ fun ConnectScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .swarmTarget(id = "connect_form_card", cornerDp = 26f)
                     .staggeredEntrance(index = 2)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),

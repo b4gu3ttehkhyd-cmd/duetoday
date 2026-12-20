@@ -1,13 +1,13 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=2';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
-import { handleTermsLinkClick } from './terms-modal.js?v=1';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick } from './terms-modal.js?v=2';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=4';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=6';
+import { playPageSwarmTransition } from './swarm-intro.js?v=7';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;

@@ -14,7 +14,7 @@ import {
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=1';
+} from './motion-effects.js?v=2';
 
 installTriggerOriginTracker();
 import {
@@ -101,7 +101,7 @@ import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=6';
+} from './swarm-intro.js?v=7';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -119,13 +119,13 @@ import {
   renderNoteModal,
   renderScheduleScanModal
 } from './modals.js?v=108';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=3';
-import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=1';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=3';
+} from './accessibility-modal.js?v=4';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=20';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
@@ -659,6 +659,48 @@ function showToast(message, options = {}) {
     toastStackController = createToastStackController(toastRoot, el);
   }
   toastStackController.push(message, options);
+}
+
+/**
+ * Animates a toggle switch's thumb spring + track pop immediately on the live DOM node
+ * before calling commitFn() / render(), so the button never snaps lifelessly on state updates.
+ */
+function animateSwitchToggle(event, nextChecked, commitFn) {
+  const btn = event?.currentTarget || null;
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!btn || reduced) {
+    return Promise.resolve().then(() => commitFn());
+  }
+  if (btn.dataset.switching === '1') return Promise.resolve();
+
+  btn.dataset.switching = '1';
+  btn.classList.toggle('on', nextChecked);
+  btn.setAttribute('aria-checked', String(nextChecked));
+  btn.classList.remove('is-animating', 'is-flipping-on', 'is-flipping-off');
+  void btn.offsetWidth;
+  btn.classList.add('is-animating', nextChecked ? 'is-flipping-on' : 'is-flipping-off');
+
+  return new Promise((resolve) => {
+    window.setTimeout(async () => {
+      btn.dataset.switching = '0';
+      btn.classList.remove('is-animating', 'is-flipping-on', 'is-flipping-off');
+      try {
+        await commitFn();
+      } catch (err) {
+        if (btn.isConnected) {
+          btn.classList.toggle('on', !nextChecked);
+          btn.setAttribute('aria-checked', String(!nextChecked));
+        }
+        throw err;
+      } finally {
+        resolve();
+      }
+    }, 240);
+  });
 }
 
 async function copyText(text, successMsg) {
@@ -4707,21 +4749,23 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
             'aria-checked': String(classRemindersOn),
             'aria-label': 'Toggle class reminders',
             className: `switch${classRemindersOn ? ' on' : ''}`,
-            onClick: async () => {
+            onClick: (e) => {
               const nextVal = !classRemindersOn;
-              if (state.isLocalWorkspace) {
-                state.profile = { ...(state.profile || {}), classRemindersEnabled: nextVal };
-                syncLocalWorkspaceSnapshot();
-                showToast(nextVal ? 'Class reminders enabled' : 'Class reminders paused');
-                render();
-              } else if (state.user?.uid) {
-                try {
-                  await updateReminderPreferencesCloud(state.user.uid, { classRemindersEnabled: nextVal });
+              animateSwitchToggle(e, nextVal, async () => {
+                if (state.isLocalWorkspace) {
+                  state.profile = { ...(state.profile || {}), classRemindersEnabled: nextVal };
+                  syncLocalWorkspaceSnapshot();
                   showToast(nextVal ? 'Class reminders enabled' : 'Class reminders paused');
-                } catch (err) {
-                  showToast(err?.message || 'Could not update reminder setting');
+                  render();
+                } else if (state.user?.uid) {
+                  try {
+                    await updateReminderPreferencesCloud(state.user.uid, { classRemindersEnabled: nextVal });
+                    showToast(nextVal ? 'Class reminders enabled' : 'Class reminders paused');
+                  } catch (err) {
+                    showToast(err?.message || 'Could not update reminder setting');
+                  }
                 }
-              }
+              });
             }
           })
         ),
@@ -5839,18 +5883,22 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'aria-checked': String(showCompleted),
             'aria-label': 'Show completed items in Today',
             className: `switch${showCompleted ? ' on' : ''}`,
-            onClick: async () => {
-              if (state.isLocalWorkspace) {
-                state.profile = { ...(state.profile || {}), showCompletedInToday: !showCompleted };
-                syncLocalWorkspaceSnapshot();
-                render();
-                return;
-              }
-              try {
-                await updateShowCompletedPref(state.user.uid, !showCompleted);
-              } catch (err) {
-                showToast(err?.message || 'Could not save preference');
-              }
+            onClick: (e) => {
+              const nextVal = !showCompleted;
+              animateSwitchToggle(e, nextVal, async () => {
+                if (state.isLocalWorkspace) {
+                  state.profile = { ...(state.profile || {}), showCompletedInToday: nextVal };
+                  syncLocalWorkspaceSnapshot();
+                  render();
+                  return;
+                }
+                try {
+                  await updateShowCompletedPref(state.user.uid, nextVal);
+                } catch (err) {
+                  showToast(err?.message || 'Could not save preference');
+                  throw err;
+                }
+              });
             }
           })
         ),
@@ -5865,7 +5913,16 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           ),
           el(
             'button',
-            { type: 'button', className: 'btn btn-outline btn-sm', onClick: toggleTheme },
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm btn-switch-pop',
+              onClick: (e) => {
+                const btn = e.currentTarget;
+                btn?.classList.add('is-switching');
+                window.setTimeout(() => btn?.classList.remove('is-switching'), 280);
+                toggleTheme(e);
+              }
+            },
             icon(state.theme === 'dark' ? 'sun' : 'moon', 16),
             state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
           )
@@ -6148,7 +6205,12 @@ function renderReminderPreferencesCard() {
           'aria-checked': String(morningEnabled),
           'aria-label': 'Toggle morning summary',
           className: `switch${morningEnabled ? ' on' : ''}`,
-          onClick: () => saveReminderPatch({ morningSummaryEnabled: !morningEnabled }, 'Morning summary')
+          onClick: (e) => {
+            const nextVal = !morningEnabled;
+            animateSwitchToggle(e, nextVal, () =>
+              saveReminderPatch({ morningSummaryEnabled: nextVal }, 'Morning summary')
+            );
+          }
         })
       )
     ),
@@ -6186,7 +6248,12 @@ function renderReminderPreferencesCard() {
           'aria-checked': String(assignEnabled),
           'aria-label': 'Toggle assignment deadline reminders',
           className: `switch${assignEnabled ? ' on' : ''}`,
-          onClick: () => saveReminderPatch({ assignmentRemindersEnabled: !assignEnabled }, 'Assignment reminders')
+          onClick: (e) => {
+            const nextVal = !assignEnabled;
+            animateSwitchToggle(e, nextVal, () =>
+              saveReminderPatch({ assignmentRemindersEnabled: nextVal }, 'Assignment reminders')
+            );
+          }
         })
       )
     ),
@@ -6205,7 +6272,12 @@ function renderReminderPreferencesCard() {
         'aria-checked': String(classEnabled),
         'aria-label': 'Toggle class reminders',
         className: `switch${classEnabled ? ' on' : ''}`,
-        onClick: () => saveReminderPatch({ classRemindersEnabled: !classEnabled }, 'Class reminders')
+        onClick: (e) => {
+          const nextVal = !classEnabled;
+          animateSwitchToggle(e, nextVal, () =>
+            saveReminderPatch({ classRemindersEnabled: nextVal }, 'Class reminders')
+          );
+        }
       })
     ),
     el(

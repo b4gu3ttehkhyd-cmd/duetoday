@@ -70,6 +70,7 @@ import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
+import com.example.ui.components.swarmTarget
 import com.example.ui.theme.OdometerText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -175,6 +176,7 @@ fun TodayScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .swarmTarget(id = "today_header", cornerDp = 18f)
                     .tabStaggeredEntrance(0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -440,6 +442,7 @@ fun TodayScreen(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .swarmTarget(id = "today_pulse_card", cornerDp = 24f)
                     .tabStaggeredEntrance(1)
                     .clip(MaterialTheme.shapes.large)
                     .background(pulseGradient)
@@ -521,7 +524,11 @@ fun TodayScreen(
 
         // 3. Today's Classes (<Weekday>) + Manage (matches iOS section order)
         item(key = "section_today_classes_header", contentType = "section_header") {
-            Box(modifier = Modifier.tabStaggeredEntrance(3)) {
+            Box(
+                modifier = Modifier
+                    .swarmTarget(id = "today_classes_header", cornerDp = 10f)
+                    .tabStaggeredEntrance(3)
+            ) {
                 IosSectionHeader(
                     title = stringResource(R.string.today_section_classes_day, DueDateFormatter.fullDayLabel(todayIso)),
                     actionLabel = stringResource(R.string.today_manage_classes),
@@ -536,6 +543,7 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .swarmTarget(id = "today_no_classes_card", cornerDp = 22f)
                         .tabStaggeredEntrance(4)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(22.dp),
@@ -605,6 +613,13 @@ fun TodayScreen(
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
+                        .then(
+                            if (idx < 2) {
+                                Modifier.swarmTarget(id = "today_class_slot_$idx", cornerDp = 22f)
+                            } else {
+                                Modifier
+                            }
+                        )
                         .staggerListFadeIn(index1Based = idx + 1, itemKey = "today_class_${session.id}")
                         .testTag("today_class_card_${session.id}")
                 )
@@ -706,6 +721,7 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .swarmTarget(id = "today_all_caught_up_card", cornerDp = 24f)
                         .tabStaggeredEntrance(8)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(24.dp),
@@ -745,10 +761,18 @@ fun TodayScreen(
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
                 Box(
-                    modifier = Modifier.staggerListFadeIn(
-                        index1Based = idx + 1,
-                        itemKey = "today_due_${item.id}"
-                    )
+                    modifier = Modifier
+                        .then(
+                            if (idx < 2) {
+                                Modifier.swarmTarget(id = "today_due_slot_$idx", cornerDp = 22f)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .staggerListFadeIn(
+                            index1Based = idx + 1,
+                            itemKey = "today_due_${item.id}"
+                        )
                 ) {
                     AssignmentCard(
                         item = item,

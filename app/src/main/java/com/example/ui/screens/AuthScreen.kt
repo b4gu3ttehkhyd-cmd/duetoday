@@ -93,6 +93,7 @@ import com.example.auth.createAccountWithEmail
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.sendPasswordSetupEmail
 import com.example.auth.signInWithEmailCredential
+import com.example.ui.components.swarmTarget
 import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
@@ -238,6 +239,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(196.dp)
+                        .swarmTarget(id = "auth_hero_banner", cornerDp = 28f)
                         .staggeredEntrance(index = 0)
                         .clip(MaterialTheme.shapes.extraLarge)
                 ) {
@@ -300,6 +302,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .swarmTarget(id = "auth_features_card", cornerDp = 26f)
                         .staggeredEntrance(index = 2)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(26.dp),
@@ -420,6 +423,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .swarmTarget(id = "auth_google_cta", cornerDp = 16f)
                         .staggeredEntrance(index = 3)
                         .pressScale(signInInteraction)
                         .testTag("auth_google_sign_in_button")

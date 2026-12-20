@@ -206,6 +206,7 @@ fun <T> LiquidGlassBottomNav(
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .height(dockHeight)
+                .swarmTarget(id = "main_nav_bottom_dock", cornerDp = 32f, isNavShell = true)
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInWindow()
                     dockWinX = pos.x
@@ -594,6 +595,7 @@ fun <T> LiquidGlassNavRail(
             modifier = Modifier
                 .width(railWidth)
                 .height(railHeight)
+                .swarmTarget(id = "main_nav_rail", cornerDp = 38f, isNavShell = true)
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInWindow()
                     railWinX = pos.x

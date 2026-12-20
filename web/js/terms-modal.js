@@ -1,6 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { TERMS_OF_USE_CONTENT, buildTermsContentNodes } from './terms-content.js?v=1';
-import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=2';
 
 /**
  * Instant in-page Terms of Use dialog mounted on a dedicated top-layer root

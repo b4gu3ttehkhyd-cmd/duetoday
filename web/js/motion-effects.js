@@ -488,57 +488,40 @@ export function createCheckmarkSvg(checked, animateDraw = false) {
 }
 
 /**
- * Toast Stack controller: keeps up to 3 active notifications compressed into a clean pile
- * that expands smoothly on hover/focus/tap and dismisses in ~145ms.
+ * Toast controller: keeps notifications crisp and non-overlapping.
+ * Shows at most 1 ephemeral toast (smoothly replacing any previous ephemeral toast)
+ * alongside at most 1 persistent action toast (durationMs === 0) with clean spacing.
  */
 export function createToastStackController(toastRoot, elFn) {
-  const MAX_STACK = 3;
   const entries = [];
-  let expanded = false;
 
   if (toastRoot) {
+    toastRoot.classList.remove('is-expanded');
     toastRoot.classList.add('toast-stack');
-    toastRoot.addEventListener('pointerenter', () => {
-      if (entries.length > 1) {
-        expanded = true;
-        toastRoot.classList.add('is-expanded');
-        syncPositions();
-      }
-    });
-    toastRoot.addEventListener('pointerleave', () => {
-      expanded = false;
-      toastRoot.classList.remove('is-expanded');
-      syncPositions();
-    });
-    toastRoot.addEventListener('focusin', () => {
-      if (entries.length > 1) {
-        expanded = true;
-        toastRoot.classList.add('is-expanded');
-        syncPositions();
-      }
-    });
-    toastRoot.addEventListener('focusout', (e) => {
-      if (!toastRoot.contains(e.relatedTarget)) {
-        expanded = false;
-        toastRoot.classList.remove('is-expanded');
-        syncPositions();
-      }
-    });
   }
 
   function syncPositions() {
     if (!toastRoot) return;
     const total = entries.length;
     toastRoot.dataset.stackCount = String(total);
-    if (total <= 1) {
-      expanded = false;
-      toastRoot.classList.remove('is-expanded');
-    }
     entries.forEach((entry, idx) => {
       const depthFromFront = total - 1 - idx; // 0 = newest (front)
       entry.node.style.setProperty('--toast-depth', String(depthFromFront));
       entry.node.dataset.depth = String(depthFromFront);
     });
+  }
+
+  function removeImmediately(entry) {
+    if (!entry || entry.dismissed) return;
+    entry.dismissed = true;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    const idx = entries.indexOf(entry);
+    if (idx !== -1) entries.splice(idx, 1);
+    if (entry.node?.parentNode) entry.node.remove();
+    syncPositions();
   }
 
   function dismissEntry(entry) {
@@ -553,35 +536,49 @@ export function createToastStackController(toastRoot, elFn) {
     syncPositions();
 
     if (isReducedMotion()) {
-      entry.node.remove();
+      if (entry.node?.parentNode) entry.node.remove();
       return;
     }
     entry.node.classList.add('closing');
     setTimeout(() => {
-      if (entry.node.parentNode) entry.node.remove();
-    }, 145);
+      if (entry.node?.parentNode) entry.node.remove();
+    }, 150);
   }
 
   function push(message, { actionLabel = null, onAction = null, durationMs } = {}) {
     if (!toastRoot || !message) return;
 
-    // Dedupe identical back-to-back message to keep stack calm
-    const last = entries[entries.length - 1];
-    if (last && last.message === message && !actionLabel && !last.actionLabel) {
-      if (last.timer) clearTimeout(last.timer);
-      const timeout = durationMs !== undefined ? durationMs : 3000;
+    const timeout = durationMs !== undefined ? durationMs : actionLabel ? 5800 : 3200;
+    const isPersistent = timeout === 0;
+
+    // Dedupe identical active message anywhere in the list
+    const existingSame = entries.find(
+      (item) => item.message === message && item.actionLabel === actionLabel && !item.dismissed
+    );
+    if (existingSame) {
+      if (existingSame.timer) {
+        clearTimeout(existingSame.timer);
+        existingSame.timer = null;
+      }
       if (timeout > 0) {
-        last.timer = setTimeout(() => dismissEntry(last), timeout);
+        existingSame.timer = setTimeout(() => dismissEntry(existingSame), timeout);
       }
       return;
     }
 
-    while (entries.length >= MAX_STACK) {
-      dismissEntry(entries[0]);
+    // Never pile up multiple ephemeral toasts — cleanly supersede prior ephemeral ones
+    // (and any fading closing nodes) so notifications never flash or clip together.
+    toastRoot.querySelectorAll('.toast.closing').forEach((closingNode) => closingNode.remove());
+    if (!isPersistent) {
+      const priorEphemeral = entries.filter((item) => !item.isPersistent);
+      priorEphemeral.forEach((item) => removeImmediately(item));
+    } else {
+      const priorPersistent = entries.filter((item) => item.isPersistent);
+      priorPersistent.forEach((item) => removeImmediately(item));
     }
 
     let actionHandled = false;
-    const entry = { message, actionLabel, node: null, timer: null, dismissed: false };
+    const entry = { message, actionLabel, isPersistent, node: null, timer: null, dismissed: false };
 
     const node = elFn(
       'div',
@@ -589,12 +586,6 @@ export function createToastStackController(toastRoot, elFn) {
         className: `toast${actionLabel ? ' toast-with-action' : ''}`,
         onClick: (e) => {
           if (e.target.closest('.toast-action-btn')) return;
-          if (entries.length > 1 && !expanded) {
-            expanded = true;
-            toastRoot.classList.add('is-expanded');
-            syncPositions();
-            return;
-          }
           dismissEntry(entry);
         }
       },
@@ -623,7 +614,6 @@ export function createToastStackController(toastRoot, elFn) {
     toastRoot.appendChild(node);
     syncPositions();
 
-    const timeout = durationMs !== undefined ? durationMs : actionLabel ? 5800 : 3200;
     if (timeout > 0) {
       entry.timer = setTimeout(() => dismissEntry(entry), timeout);
     }

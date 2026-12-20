@@ -4302,19 +4302,15 @@ a:hover {
 .toast-root {
   position: fixed;
   left: 50%;
-  bottom: calc(144px + var(--safe-bottom) - var(--icb-gap, 0px));
+  bottom: calc(102px + var(--safe-bottom) - var(--icb-gap, 0px));
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: 95;
   pointer-events: none;
   width: calc(100% - 32px);
   max-width: 440px;
   display: flex;
   flex-direction: column-reverse;
   align-items: stretch;
-  gap: 0;
-}
-
-.toast-root.toast-stack.is-expanded {
   gap: 8px;
 }
 
@@ -4325,35 +4321,20 @@ a:hover {
 }
 
 .toast {
-  background: #181A1F;
+  background: rgba(24, 26, 31, 0.94);
   color: #FAF8F4;
   padding: 12px 16px;
-  border-radius: var(--radius-md);
+  border-radius: 20px;
   font-size: 13.5px;
   font-weight: 500;
+  line-height: 1.35;
   box-shadow: var(--shadow-lg);
   text-align: center;
   pointer-events: auto;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   transform-origin: bottom center;
-  transition:
-    transform 0.24s var(--ease-expo),
-    opacity 0.22s var(--ease-expo),
-    margin-bottom 0.24s var(--ease-expo);
-  animation: toastIn 0.24s var(--ease-expo) both;
-}
-
-.toast-root.toast-stack:not(.is-expanded) .toast:not([data-depth="0"]) {
-  margin-bottom: -42px;
-  transform: translate3d(0, calc(var(--toast-depth, 0) * -6px), 0) scale(calc(1 - var(--toast-depth, 0) * 0.045));
-  opacity: calc(1 - var(--toast-depth, 0) * 0.18);
-  filter: saturate(0.92);
-}
-
-.toast-root.toast-stack.is-expanded .toast {
-  margin-bottom: 0;
-  transform: translate3d(0, 0, 0) scale(1);
-  opacity: 1;
+  overflow-wrap: break-word;
+  animation: toastIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .toast.closing {
@@ -10620,13 +10601,20 @@ body:not(.no-webgl) .workspace-shell:has(> .note-detail-overlay:not(.closing)) >
 }
 
 .toast {
-  background: var(--lg-sheet-bg);
+  background: color-mix(in srgb, var(--surface) 92%, #0B0D12 8%);
   color: var(--ink);
-  backdrop-filter: blur(24px) saturate(195%);
-  -webkit-backdrop-filter: blur(24px) saturate(195%);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid var(--lg-rim-border);
-  border-radius: 999px;
-  box-shadow: var(--lg-shadow-sheet);
+  border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="light"] .toast {
+  background: rgba(255, 255, 255, 0.94);
+  color: #111318;
+  border-color: rgba(17, 19, 24, 0.12);
+  box-shadow: 0 12px 28px rgba(17, 19, 24, 0.14);
 }
 
 /* ============================================================================
@@ -14589,9 +14577,87 @@ html.route-wiping body {
   transform: scale(0.986);
 }
 
+@keyframes switchTrackPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
+
+@keyframes switchThumbToOn {
+  0% { transform: translate3d(0, -50%, 0); width: 22px; }
+  40% { transform: translate3d(7px, -50%, 0); width: 29px; }
+  75% { transform: translate3d(22px, -50%, 0); width: 21px; }
+  100% { transform: translate3d(20px, -50%, 0); width: 22px; }
+}
+
+@keyframes switchThumbToOff {
+  0% { transform: translate3d(20px, -50%, 0); width: 22px; }
+  40% { transform: translate3d(11px, -50%, 0); width: 29px; }
+  75% { transform: translate3d(-2px, -50%, 0); width: 21px; }
+  100% { transform: translate3d(0, -50%, 0); width: 22px; }
+}
+
+.switch {
+  transition:
+    background 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.switch:active {
+  transform: scale(0.94);
+}
+
 .switch::after,
 .switch::before {
-  transition-timing-function: var(--android-ease-out-expo);
+  transition:
+    transform 0.28s cubic-bezier(0.34, 1.38, 0.44, 1),
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease;
+  will-change: transform, width;
+}
+
+.switch:active::after {
+  width: 26px;
+}
+
+.switch.on:active::after {
+  transform: translate3d(16px, -50%, 0);
+}
+
+.switch.is-animating {
+  animation: switchTrackPop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.switch.is-flipping-on::after {
+  animation: switchThumbToOn 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.switch.is-flipping-off::after {
+  animation: switchThumbToOff 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.btn-switch-pop {
+  transition:
+    transform 180ms cubic-bezier(0.34, 1.38, 0.44, 1),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.btn-switch-pop:active {
+  transform: scale(0.93);
+}
+
+.btn-switch-pop svg {
+  transition: transform 280ms cubic-bezier(0.34, 1.38, 0.44, 1);
+}
+
+.btn-switch-pop.is-switching svg {
+  transform: rotate(180deg) scale(1.08);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -14599,7 +14665,15 @@ html.route-wiping body {
   .btn:active:not(:disabled),
   .chip:active:not(:disabled),
   .item-card,
-  .item-card:active {
+  .item-card:active,
+  .switch,
+  .switch::after,
+  .switch::before,
+  .switch.is-animating,
+  .switch.is-flipping-on::after,
+  .switch.is-flipping-off::after,
+  .btn-switch-pop,
+  .btn-switch-pop svg {
     animation: none !important;
     transition: none !important;
     transform: none !important;
