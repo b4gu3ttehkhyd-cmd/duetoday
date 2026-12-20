@@ -331,7 +331,6 @@ const GLASS_SURFACE_SELECTOR = [
   '.grade-card',
   '.detail-grade-card',
   '.detail-comment-card',
-  '.feature-card',
   '.focus-hero-card',
   '.focus-stat-cell',
   '.ai-promo-card',

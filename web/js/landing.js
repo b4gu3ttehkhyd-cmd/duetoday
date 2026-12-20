@@ -845,7 +845,8 @@ function renderFeaturesSection() {
             ...leadPreviewRows.map((row) =>
               el(
                 'div',
-                { className: 'feature-lead-row', style: { borderLeftColor: row.color } },
+                { className: 'feature-lead-row' },
+                el('span', { className: 'feature-lead-dot', style: { backgroundColor: row.color }, 'aria-hidden': 'true' }),
                 el(
                   'div',
                   { className: 'feature-lead-row-copy' },
@@ -1015,7 +1016,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
     markScrollReveal(
       el(
         'div',
-        { className: 'card showcase-card stack-md' },
+        { className: 'showcase-band showcase-card stack-md' },
         el(
           'div',
           { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px' } },
@@ -1130,11 +1131,20 @@ function renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAcce
     ...tokenSteps.map((step) =>
       el(
         'article',
-        { className: 'workflow-step canvas-step-card' },
-        el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
-        el('h3', { className: 'heading-md' }, step.title),
-        el('div', { className: 'canvas-path-chip mono' }, step.path),
-        el('p', {}, step.desc)
+        { className: 'canvas-step-row' },
+        el(
+          'div',
+          { className: 'canvas-step-marker' },
+          el('span', { className: 'mono canvas-step-num' }, step.num),
+          el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 16))
+        ),
+        el(
+          'div',
+          { className: 'canvas-step-body' },
+          el('h3', { className: 'heading-md' }, step.title),
+          el('div', { className: 'canvas-path-chip mono' }, step.path),
+          el('p', {}, step.desc)
+        )
       )
     )
   );
@@ -1142,20 +1152,24 @@ function renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAcce
   return el(
     'section',
     { id: 'canvas-setup', className: 'landing-section', 'aria-label': 'How connecting Canvas works' },
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'section-intro' },
-        el('h2', { className: 'heading-lg' }, 'How connecting Canvas works'),
+    el(
+      'div',
+      { className: 'canvas-setup-split' },
+      markScrollReveal(
         el(
-          'p',
-          { className: 'section-intro-desc' },
-          'See the exact four steps to connect Canvas with a read-only, device-only Access Token before you create an account.'
-        )
+          'div',
+          { className: 'section-intro canvas-setup-intro' },
+          el('h2', { className: 'heading-lg' }, 'How connecting Canvas works'),
+          el(
+            'p',
+            { className: 'section-intro-desc' },
+            'See the exact four steps to connect Canvas with a read-only, device-only Access Token before you create an account.'
+          )
+        ),
+        'landing:canvas-intro'
       ),
-      'landing:canvas-intro'
+      markScrollReveal(stepsHost, 'landing:canvas-steps')
     ),
-    markScrollReveal(stepsHost, 'landing:canvas-steps'),
     renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility })
   );
 }
@@ -1188,7 +1202,7 @@ function renderCommunityAndChangelogSection({ onOpenFeedback }) {
       markScrollReveal(
         el(
           'article',
-          { className: 'card stack-md proof-card' },
+          { className: 'proof-col stack-md' },
           el('h2', { className: 'heading-md' }, 'Recent updates'),
           el(
             'div',
@@ -1200,9 +1214,9 @@ function renderCommunityAndChangelogSection({ onOpenFeedback }) {
                 el('span', { className: 'mono changelog-date' }, u.date),
                 el(
                   'div',
-                  { className: 'stack-sm', style: { gap: '2px' } },
-                  el('strong', { style: { fontSize: '14px' } }, u.title),
-                  el('span', { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } }, u.desc)
+                  { className: 'stack-sm', style: { gap: '3px' } },
+                  el('strong', { style: { fontSize: '14.5px' } }, u.title),
+                  el('span', { className: 'muted', style: { fontSize: '13.5px', lineHeight: '1.55' } }, u.desc)
                 )
               )
             )
@@ -1225,7 +1239,7 @@ function renderCommunityAndChangelogSection({ onOpenFeedback }) {
       markScrollReveal(
         el(
           'article',
-          { className: 'card stack-md proof-card' },
+          { className: 'proof-col proof-col-secondary stack-md' },
           el('h2', { className: 'heading-md' }, 'Built with HKAA students'),
           el(
             'p',
@@ -1305,36 +1319,40 @@ function renderFaqSection() {
   return el(
     'section',
     { id: 'faq', className: 'landing-section', 'aria-label': 'Frequently asked questions' },
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'section-intro' },
-        el('h2', { className: 'heading-lg' }, 'Common questions'),
-        el(
-          'p',
-          { className: 'section-intro-desc' },
-          'Troubleshooting Canvas tokens, grades, school Chromebooks, Android installs, and how to delete your data anytime.'
-        )
-      ),
-      'landing:faq-intro'
-    ),
     el(
       'div',
-      { className: 'faq-list' },
-      ...faqs.map((item, idx) =>
-        markScrollReveal(
+      { className: 'faq-split' },
+      markScrollReveal(
+        el(
+          'div',
+          { className: 'section-intro faq-intro' },
+          el('h2', { className: 'heading-lg' }, 'Common questions'),
           el(
-            'details',
-            { className: 'faq-item', open: idx === 0 },
+            'p',
+            { className: 'section-intro-desc' },
+            'Troubleshooting Canvas tokens, grades, school Chromebooks, Android installs, and how to delete your data anytime.'
+          )
+        ),
+        'landing:faq-intro'
+      ),
+      el(
+        'div',
+        { className: 'faq-list' },
+        ...faqs.map((item, idx) =>
+          markScrollReveal(
             el(
-              'summary',
-              { className: 'faq-summary' },
-              el('span', {}, item.q),
-              el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+              'details',
+              { className: 'faq-item', open: idx === 0 },
+              el(
+                'summary',
+                { className: 'faq-summary' },
+                el('span', {}, item.q),
+                el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+              ),
+              el('p', { className: 'faq-answer' }, item.a)
             ),
-            el('p', { className: 'faq-answer' }, item.a)
-          ),
-          `landing:faq:${idx}`
+            `landing:faq:${idx}`
+          )
         )
       )
     )
