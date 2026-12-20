@@ -240,7 +240,7 @@ function installRebuildClickTrigger() {
   document.addEventListener(
     'click',
     (e) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || activeCleanup) return;
       const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
       const ctrl = target.closest('button, a, [role="button"], [data-swarm-rebuild]');
@@ -795,10 +795,191 @@ export function startLandingSwarmIntro(
   overlayLayer.className = 'swarm-overlay-layer';
   world.appendChild(overlayLayer);
 
+  const prevHtmlOverflow = document.documentElement.style.overflow;
   const prevBodyOverflow = document.body.style.overflow;
+  const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+  const prevBodyOverscroll = document.body.style.overscrollBehavior;
+  const prevTargetInert = targetRoot.inert;
+  const prevHadInertAttr = targetRoot.hasAttribute('inert');
+  const prevTargetAriaHidden = targetRoot.getAttribute('aria-hidden');
+
+  const lockedWindowScrollX = introMode === 'short' ? Math.max(0, Math.round(window.scrollX || 0)) : 0;
+  const lockedWindowScrollY = startScrollY;
+  const lockedMainScrollTop = introMode === 'short' ? liveWorkspaceMainScrollTop : 0;
+  const lockedRailScrollTop = introMode === 'short' ? liveRailScrollTop : 0;
+
+  if (introMode === 'full' && liveWorkspaceMain && liveWorkspaceMain.scrollTop !== 0) {
+    liveWorkspaceMain.scrollTop = 0;
+  }
+  if (introMode === 'full' && liveRail && liveRail.scrollTop !== 0) {
+    liveRail.scrollTop = 0;
+  }
+
+  // Blur any previously focused control so Enter/Space cannot press it while swarm runs
+  try {
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl !== document.documentElement && typeof activeEl.blur === 'function') {
+      activeEl.blur();
+    }
+  } catch {
+    // Ignore blur errors
+  }
+
+  document.documentElement.classList.add('swarm-scroll-locked');
+  document.body.classList.add('swarm-scroll-locked');
+  document.documentElement.style.overflow = 'hidden';
   document.body.style.overflow = 'hidden';
-  targetRoot.classList.add('swarm-underlay-hidden');
+  document.documentElement.style.overscrollBehavior = 'none';
+  document.body.style.overscrollBehavior = 'none';
+  targetRoot.classList.add('swarm-underlay-hidden', 'swarm-underlay-locked');
+  targetRoot.inert = true;
+  targetRoot.setAttribute('inert', '');
+  targetRoot.setAttribute('aria-hidden', 'true');
   document.body.appendChild(overlay);
+
+  const isSkipControlTarget = (target) =>
+    Boolean(target instanceof Element && target.closest('.swarm-skip-btn'));
+
+  const isAllowedBrowserShortcut = (e) => {
+    const key = String(e.key || '');
+    const lower = key.toLowerCase();
+    return (
+      key === 'F5' ||
+      key === 'F12' ||
+      ((e.metaKey || e.ctrlKey) && (lower === 'r' || lower === 'l' || lower === 'w' || lower === 't'))
+    );
+  };
+
+  let lockReleased = false;
+  const enforceLockedScrollPositions = () => {
+    if (lockReleased) return;
+    if (
+      Math.round(window.scrollX || 0) !== lockedWindowScrollX ||
+      Math.round(window.scrollY || 0) !== lockedWindowScrollY
+    ) {
+      try {
+        window.scrollTo({ left: lockedWindowScrollX, top: lockedWindowScrollY, behavior: 'auto' });
+      } catch {
+        window.scrollTo(lockedWindowScrollX, lockedWindowScrollY);
+      }
+    }
+    const curMain = targetRoot.querySelector?.('.workspace-main');
+    if (curMain && Math.abs(curMain.scrollTop - lockedMainScrollTop) > 1) {
+      curMain.scrollTop = lockedMainScrollTop;
+    }
+    const curRail = targetRoot.querySelector?.('.desktop-rail');
+    if (curRail && Math.abs(curRail.scrollTop - lockedRailScrollTop) > 1) {
+      curRail.scrollTop = lockedRailScrollTop;
+    }
+  };
+
+  const blockScrollInput = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    enforceLockedScrollPositions();
+  };
+
+  const blockPointerInput = (e) => {
+    if (isSkipControlTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+  };
+
+  const blockKeyInput = (e) => {
+    if (e.key === 'Escape') {
+      // Allow Escape to trigger the swarm skip handler cleanly without affecting underlying modals
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      if (e.type === 'keydown') {
+        e.preventDefault();
+        revealRealPageAndTeardown({ immediate: true });
+      }
+      return;
+    }
+    if (isAllowedBrowserShortcut(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+  };
+
+  const blockFocusInput = (e) => {
+    if (isSkipControlTarget(e.target)) return;
+    const focused = e.target;
+    if (focused && typeof focused.blur === 'function') {
+      try {
+        focused.blur();
+      } catch {
+        // Ignore blur errors
+      }
+    }
+  };
+
+  const blockScrollDrift = () => {
+    enforceLockedScrollPositions();
+  };
+
+  const blockedPointerEvents = [
+    'pointerdown',
+    'pointerup',
+    'mousedown',
+    'mouseup',
+    'click',
+    'dblclick',
+    'auxclick',
+    'contextmenu',
+    'touchstart',
+    'touchend',
+    'dragstart',
+    'selectstart'
+  ];
+
+  const installInteractionLock = () => {
+    window.addEventListener('wheel', blockScrollInput, { capture: true, passive: false });
+    window.addEventListener('touchmove', blockScrollInput, { capture: true, passive: false });
+    window.addEventListener('scroll', blockScrollDrift, { capture: true, passive: true });
+    window.addEventListener('keydown', blockKeyInput, { capture: true, passive: false });
+    window.addEventListener('keyup', blockKeyInput, { capture: true, passive: false });
+    window.addEventListener('keypress', blockKeyInput, { capture: true, passive: false });
+    window.addEventListener('focusin', blockFocusInput, { capture: true, passive: true });
+    for (const evtName of blockedPointerEvents) {
+      window.addEventListener(evtName, blockPointerInput, { capture: true, passive: false });
+    }
+  };
+
+  const releaseInteractionLock = () => {
+    if (lockReleased) return;
+    lockReleased = true;
+    window.removeEventListener('wheel', blockScrollInput, { capture: true });
+    window.removeEventListener('touchmove', blockScrollInput, { capture: true });
+    window.removeEventListener('scroll', blockScrollDrift, { capture: true });
+    window.removeEventListener('keydown', blockKeyInput, { capture: true });
+    window.removeEventListener('keyup', blockKeyInput, { capture: true });
+    window.removeEventListener('keypress', blockKeyInput, { capture: true });
+    window.removeEventListener('focusin', blockFocusInput, { capture: true });
+    for (const evtName of blockedPointerEvents) {
+      window.removeEventListener(evtName, blockPointerInput, { capture: true });
+    }
+    document.documentElement.classList.remove('swarm-scroll-locked');
+    document.body.classList.remove('swarm-scroll-locked');
+    document.documentElement.style.overflow = prevHtmlOverflow;
+    document.body.style.overflow = prevBodyOverflow;
+    document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+    document.body.style.overscrollBehavior = prevBodyOverscroll;
+    targetRoot.classList.remove('swarm-underlay-hidden', 'swarm-underlay-locked');
+    targetRoot.inert = Boolean(prevTargetInert);
+    if (!prevHadInertAttr) {
+      targetRoot.removeAttribute('inert');
+    }
+    if (prevTargetAriaHidden === null) {
+      targetRoot.removeAttribute('aria-hidden');
+    } else {
+      targetRoot.setAttribute('aria-hidden', prevTargetAriaHidden);
+    }
+  };
+
+  installInteractionLock();
 
   if (introMode === 'short') {
     const clonedWorkspaceMain = cloneHost.querySelector('.workspace-main');
@@ -824,8 +1005,7 @@ export function startLandingSwarmIntro(
     viewportTop: effectiveScrollY
   });
   if (!targets.length) {
-    document.body.style.overflow = prevBodyOverflow;
-    targetRoot.classList.remove('swarm-underlay-hidden');
+    releaseInteractionLock();
     overlay.remove();
     hasPlayedThisPageLoad = true;
     if (typeof onComplete === 'function') onComplete({ skipped: true, mode: introMode });
@@ -1041,8 +1221,7 @@ export function startLandingSwarmIntro(
   let elapsedMs = 0;
   let lastTs = 0;
 
-  const restoreScrollAndUnderlay = () => {
-    document.body.style.overflow = prevBodyOverflow;
+  const revealUnderlayVisually = () => {
     targetRoot.classList.remove('swarm-underlay-hidden');
   };
 
@@ -1055,8 +1234,7 @@ export function startLandingSwarmIntro(
       if (rafId) cancelAnimationFrame(rafId);
       if (safetyTimer) clearTimeout(safetyTimer);
       if (fadeTimer) clearTimeout(fadeTimer);
-      window.removeEventListener('keydown', onKeyDown);
-      restoreScrollAndUnderlay();
+      releaseInteractionLock();
       overlay.setAttribute('data-swarm-state', 'done');
       overlay.style.pointerEvents = 'none';
       overlay.remove();
@@ -1066,9 +1244,10 @@ export function startLandingSwarmIntro(
     }
 
     fading = true;
-    restoreScrollAndUnderlay();
+    // Show live page visually beneath the cross-fade, while keeping scroll/pointer/key lock
+    // active until the overlay has completely finished fading out and detaching.
+    revealUnderlayVisually();
     overlay.setAttribute('data-swarm-state', 'fading');
-    overlay.style.pointerEvents = 'none';
     overlay.classList.add('is-fading-out');
 
     fadeTimer = window.setTimeout(() => {
@@ -1076,25 +1255,19 @@ export function startLandingSwarmIntro(
       finished = true;
       if (rafId) cancelAnimationFrame(rafId);
       if (safetyTimer) clearTimeout(safetyTimer);
-      window.removeEventListener('keydown', onKeyDown);
+      enforceLockedScrollPositions();
+      releaseInteractionLock();
       overlay.setAttribute('data-swarm-state', 'done');
+      overlay.style.pointerEvents = 'none';
       overlay.remove();
       if (activeCleanup === cleanup) activeCleanup = null;
       if (typeof onComplete === 'function') onComplete({ skipped: false });
     }, plan.fadeOutMs + 40);
   };
 
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      revealRealPageAndTeardown({ immediate: true });
-    }
-  };
-
   skipBtn.addEventListener('click', () => {
     revealRealPageAndTeardown({ immediate: true });
   });
-  window.addEventListener('keydown', onKeyDown);
 
   const renderFrame = (ts) => {
     if (finished) return;

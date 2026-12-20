@@ -340,3 +340,33 @@ test('Self-contained SwarmIntro.tsx React component satisfies pixel-accurate ful
   assert.match(tsx, /ibeam/);
   assert.match(tsx, /clipPath/);
 });
+
+test('Swarm animation locks scroll, pointer, touch, click, focus, and keyboard inputs on both landing page and workspace until teardown', () => {
+  const swarmJs = readRepoFile('web/js/swarm-intro.js');
+  const stylesCss = readRepoFile('web/styles.css');
+
+  // JS capture-phase lock & inert targetRoot
+  assert.match(swarmJs, /classList\.add\('swarm-scroll-locked'\)/);
+  assert.match(swarmJs, /swarm-underlay-locked/);
+  assert.match(swarmJs, /targetRoot\.inert\s*=\s*true/);
+  assert.match(swarmJs, /addEventListener\('wheel',\s*blockScrollInput,\s*\{\s*capture:\s*true,\s*passive:\s*false\s*\}\)/);
+  assert.match(swarmJs, /addEventListener\('touchmove',\s*blockScrollInput,\s*\{\s*capture:\s*true,\s*passive:\s*false\s*\}\)/);
+  assert.match(swarmJs, /addEventListener\('keydown',\s*blockKeyInput,\s*\{\s*capture:\s*true,\s*passive:\s*false\s*\}\)/);
+  assert.match(swarmJs, /addEventListener\('scroll',\s*blockScrollDrift,\s*\{\s*capture:\s*true,\s*passive:\s*true\s*\}\)/);
+  assert.match(swarmJs, /enforceLockedScrollPositions/);
+  assert.match(swarmJs, /releaseInteractionLock/);
+  assert.match(swarmJs, /if \(e\.defaultPrevented \|\| activeCleanup\) return;/);
+
+  // Fade-out must NOT drop pointer-events or release lock early (only inside fadeTimer completion callback)
+  const fadeBlock = swarmJs.slice(swarmJs.indexOf('fading = true;'), swarmJs.indexOf('fadeTimer = window.setTimeout'));
+  assert.ok(fadeBlock.length > 0);
+  assert.doesNotMatch(fadeBlock, /releaseInteractionLock\(\)/);
+  assert.doesNotMatch(fadeBlock, /pointerEvents\s*=\s*'none'/);
+
+  // CSS locks html, body, workspace containers, modal roots, and overlay during fade-out
+  assert.match(stylesCss, /html\.swarm-scroll-locked,\s*body\.swarm-scroll-locked/);
+  assert.match(stylesCss, /html\.swarm-scroll-locked \.workspace-main/);
+  assert.match(stylesCss, /html\.swarm-scroll-locked \.desktop-rail/);
+  assert.match(stylesCss, /\.swarm-intro-overlay\.is-fading-out\s*\{[^}]*pointer-events:\s*auto;/);
+  assert.match(stylesCss, /\.swarm-underlay-locked\s*\{[^}]*pointer-events:\s*none\s*!important;/);
+});

@@ -14062,8 +14062,41 @@ html.route-wiping body {
    SWARM REBUILD LANDING INTRO OVERLAY (Strictly Monochrome, Theme-Adaptive)
    ============================================================================ */
 
+html.swarm-scroll-locked,
+body.swarm-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+}
+
+html.swarm-scroll-locked .workspace-main,
+html.swarm-scroll-locked .desktop-rail,
+html.swarm-scroll-locked .modal-sheet,
+html.swarm-scroll-locked .note-detail-overlay {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+}
+
+html.swarm-scroll-locked #modal-root,
+html.swarm-scroll-locked #privacy-modal-root,
+html.swarm-scroll-locked #terms-modal-root,
+html.swarm-scroll-locked #accessibility-modal-root {
+  pointer-events: none !important;
+  touch-action: none !important;
+}
+
 .swarm-underlay-hidden {
   visibility: hidden !important;
+  pointer-events: none !important;
+  touch-action: none !important;
+}
+
+.swarm-underlay-locked {
+  pointer-events: none !important;
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 .swarm-intro-overlay {
@@ -14074,6 +14107,8 @@ html.route-wiping body {
   background-color: var(--swarm-bg, var(--bg));
   opacity: 1;
   pointer-events: auto;
+  touch-action: none;
+  overscroll-behavior: none;
   transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
   -webkit-user-select: none;
@@ -14081,7 +14116,7 @@ html.route-wiping body {
 
 .swarm-intro-overlay.is-fading-out {
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .swarm-intro-stage {
@@ -14458,6 +14493,10 @@ html.route-wiping body {
   }
   .swarm-underlay-hidden {
     visibility: visible !important;
+    pointer-events: auto !important;
+  }
+  .swarm-underlay-locked {
+    pointer-events: auto !important;
   }
 }
 
