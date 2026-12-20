@@ -743,7 +743,7 @@ a:hover {
 .landing-topbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 60;
   background: var(--glass-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -907,28 +907,28 @@ a:hover {
 .landing-nav-links {
   display: grid;
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 8px);
   left: 0;
   right: 0;
-  z-index: 40;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 6px;
+  z-index: 70;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 4px;
   max-width: 100%;
   min-width: 0;
-  max-height: min(76vh, 540px);
+  max-height: calc(100dvh - 84px);
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 12px;
+  padding: 10px;
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  background: var(--surface);
   border: 1px solid var(--outline);
-  box-shadow: var(--shadow-lg);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.38), var(--shadow-lg);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(-10px) scale(0.98);
+  transform: translateY(-8px) scale(0.985);
   transform-origin: top center;
   will-change: opacity, transform;
   transition:
@@ -943,15 +943,9 @@ a:hover {
   pointer-events: auto;
   transform: translateY(0) scale(1);
   transition:
-    opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0s linear 0s;
-}
-
-@media (min-width: 520px) and (max-width: 859px) {
-  .landing-nav-links {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 .landing-nav-item {
@@ -959,12 +953,6 @@ a:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-@media (max-width: 859px) {
-  .landing-nav-item.is-dropdown-open {
-    grid-column: 1 / -1;
-  }
 }
 
 .landing-nav-menu-btn {
@@ -990,18 +978,19 @@ a:hover {
   touch-action: manipulation;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 8px 12px;
-  border-radius: 999px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 12px;
   font-family: var(--font-display);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--ink);
   text-decoration: none;
-  text-align: center;
+  text-align: left;
   white-space: nowrap;
   transition:
     color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
@@ -1074,45 +1063,24 @@ a:hover {
 
 /* Mobile inline collapsible dropdown panel inside mobile nav sheet */
 .landing-nav-panel {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    grid-template-rows 0.26s cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1),
-    visibility 0s linear 0.26s;
+  display: none;
   margin-top: 0;
   min-width: 0;
 }
 
 .landing-nav-item.is-dropdown-open > .landing-nav-panel {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  margin-top: 8px;
-  transition:
-    grid-template-rows 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
-    margin-top 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-    visibility 0s linear 0s;
+  display: block;
+  margin-top: 4px;
+  margin-bottom: 6px;
 }
 
 .landing-nav-panel-inner {
-  overflow: hidden;
+  overflow: visible;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 2px 2px 4px;
   min-width: 0;
-}
-
-@media (min-width: 520px) and (max-width: 859px) {
-  .landing-nav-panel-inner {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 .landing-nav-option {
@@ -1120,11 +1088,12 @@ a:hover {
   -webkit-appearance: none;
   border: 1px solid var(--border-subtle);
   background: var(--surface-variant);
-  border-radius: var(--radius-md);
-  padding: 12px 13px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-height: 44px;
   display: flex;
   align-items: flex-start;
-  gap: 11px;
+  gap: 10px;
   text-align: left;
   cursor: pointer;
   min-width: 0;
@@ -1236,6 +1205,14 @@ a:hover {
     position: relative;
     z-index: 60;
     width: auto;
+    min-height: 0;
+    justify-content: center;
+    gap: 5px;
+    padding: 8px 12px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    color: var(--muted);
+    text-align: center;
   }
 
   /* Desktop hover/focus multi-column dropdown panel anchored inside .landing-nav (no horizontal overflow) */
@@ -1291,6 +1268,7 @@ a:hover {
     overflow: visible;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
+    padding: 0;
   }
 
   .landing-nav-option {
@@ -12809,11 +12787,15 @@ body::-webkit-scrollbar,
 
 @media (max-width: 640px) {
   .landing-shell {
-    padding-bottom: calc(74px + var(--safe-bottom));
+    padding-bottom: calc(80px + var(--safe-bottom));
+  }
+
+  .landing-topbar {
+    padding: calc(8px + var(--safe-top)) calc(14px + var(--safe-right)) 8px calc(14px + var(--safe-left));
   }
 
   .landing-nav {
-    padding: 10px 12px;
+    padding: 2px 0;
     gap: 8px;
   }
 
@@ -12854,7 +12836,7 @@ body::-webkit-scrollbar,
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 10px 14px calc(10px + var(--safe-bottom));
+    padding: 8px 12px calc(8px + var(--safe-bottom));
     background: var(--surface);
     border-top: 1px solid var(--outline);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.14);
@@ -12864,11 +12846,13 @@ body::-webkit-scrollbar,
     display: flex;
     flex-direction: column;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .mobile-sticky-cta-copy strong {
     font-family: var(--font-display);
     font-size: 13.5px;
+    white-space: nowrap;
   }
 
   .mobile-sticky-cta-copy span {
@@ -12877,6 +12861,17 @@ body::-webkit-scrollbar,
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .mobile-sticky-cta .row-gap {
+    flex-shrink: 0;
+    gap: 6px !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .mobile-sticky-cta-copy span {
+    display: none;
   }
 }
 
@@ -13250,7 +13245,7 @@ body:not(.no-webgl) #app-root .switch.on {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
+  box-shadow: -10px 0 14px 4px var(--bg), var(--shadow-sm);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s ease, transform 0.16s var(--ease-spring), background-color 0.15s ease;
@@ -13979,6 +13974,108 @@ html.route-wiping body {
 .class-card-edit-btn:focus-visible {
   outline: 2px solid var(--accent, #ffffff);
   outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .fab-extended {
+    display: none !important;
+  }
+
+  .page-header-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .page-header-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .page-header-actions .btn {
+    flex: 0 1 auto;
+  }
+
+  .card .row-between,
+  .card-subtle .row-between,
+  .card-subtle.row-between {
+    flex-wrap: wrap;
+  }
+
+  .sync-status-pill {
+    border-radius: 14px;
+    padding: 8px 12px;
+    line-height: 1.35;
+    align-items: flex-start;
+  }
+
+  .class-card-row {
+    display: grid;
+    grid-template-columns: 4px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 12px;
+    row-gap: 8px;
+    padding: 14px;
+    align-items: stretch;
+  }
+
+  .class-card-row > .accent-bar {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    min-height: 100%;
+  }
+
+  .class-card-main-btn {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    min-height: 0;
+    align-items: flex-start;
+  }
+
+  .class-card-head {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 6px !important;
+  }
+
+  .class-card-row .item-title {
+    width: 100%;
+    font-size: 15.5px;
+    line-height: 1.28;
+    word-break: normal;
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+
+  .class-card-badges {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .class-card-edit-btn {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    align-self: end;
+    min-height: 36px;
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .lg-dock-tab {
+    padding: 0 1px;
+    font-size: 9.5px;
+  }
+
+  .lg-dock-label {
+    font-size: 9.5px;
+    letter-spacing: -0.01em;
+  }
 }
 
 /* Collapsible Today Announcements header button (static, no animation) */

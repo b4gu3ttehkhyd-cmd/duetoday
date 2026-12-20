@@ -586,9 +586,15 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           { className: 'item-body' },
           el(
             'div',
-            { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
+            { className: 'row-between class-card-head', style: { alignItems: 'flex-start', gap: '8px' } },
             el('h3', { className: 'item-title' }, classLabel),
-            showStatus ? el('span', { className: `badge ${badgeClass}` }, session.statusLabel) : null
+            showStatus
+              ? el(
+                  'div',
+                  { className: 'row-gap class-card-badges', style: { gap: '6px', flexShrink: '0' } },
+                  el('span', { className: `badge ${badgeClass}` }, session.statusLabel)
+                )
+              : null
           ),
           session.code ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.code) : null,
           el('div', { className: 'item-meta' }, `${session.time} • ${session.room} • ${session.teacher}`)
@@ -1191,7 +1197,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       markScrollReveal(
         el(
           'div',
-          { className: 'row-between', style: { flexWrap: 'wrap', gap: '10px' } },
+          { className: 'row-between page-header-row', style: { flexWrap: 'wrap', gap: '10px' } },
           el(
             'div',
             { className: 'stack-sm', style: { gap: '2px' } },

@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=16';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=17';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -3664,31 +3664,6 @@ function renderWorkspaceShell(navAnim) {
 }
 
 function renderMobileFab() {
-  if (state.detailNoteDocId || state.detailItemKey) return null;
-  if (state.activeTab === 'classes') {
-    return el(
-      'button',
-      {
-        type: 'button',
-        className: 'fab-extended',
-        onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
-      },
-      icon('plus', 20),
-      el('span', {}, 'Add Class')
-    );
-  }
-  if (state.activeTab === 'notes') {
-    return el(
-      'button',
-      {
-        type: 'button',
-        className: 'fab-extended',
-        onClick: () => openModal({ type: 'note' })
-      },
-      icon('plus', 20),
-      el('span', {}, 'Add Note')
-    );
-  }
   return null;
 }
 
@@ -4550,7 +4525,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
     markScrollReveal(
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between page-header-row' },
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
@@ -4559,7 +4534,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
         ),
         el(
           'div',
-          { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+          { className: 'row-gap page-header-actions', style: { gap: '8px', flexWrap: 'wrap' } },
           el(
             'button',
             {
@@ -4574,7 +4549,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
             'button',
             {
               type: 'button',
-              className: 'btn btn-primary btn-sm desktop-only',
+              className: 'btn btn-primary btn-sm',
               onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
             },
             icon('plus', 16),
@@ -4744,14 +4719,16 @@ function renderClassCard(session, showLiveStatus) {
         { className: 'item-body' },
         el(
           'div',
-          { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
+          { className: 'row-between class-card-head', style: { alignItems: 'flex-start', gap: '8px' } },
           el('h3', { className: 'item-title' }, classLabel),
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '6px', flexShrink: '0' } },
-            courseGradeLabel ? el('span', { className: 'badge badge-primary mono' }, courseGradeLabel) : null,
-            statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
-          )
+          courseGradeLabel || statusInfo
+            ? el(
+                'div',
+                { className: 'row-gap class-card-badges', style: { gap: '6px', flexShrink: '0' } },
+                courseGradeLabel ? el('span', { className: 'badge badge-primary mono' }, courseGradeLabel) : null,
+                statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+              )
+            : null
         ),
         session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
         el(
@@ -5394,7 +5371,7 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
     markScrollReveal(
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between page-header-row' },
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
@@ -5402,14 +5379,18 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
           el('h1', { className: 'heading-lg' }, 'Notes & Reminders')
         ),
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm desktop-only',
-            onClick: () => openModal({ type: 'note' })
-          },
-          icon('plus', 16),
-          'Add Note'
+          'div',
+          { className: 'row-gap page-header-actions', style: { gap: '8px', flexWrap: 'wrap' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => openModal({ type: 'note' })
+            },
+            icon('plus', 16),
+            'Add Note'
+          )
         )
       ),
       'notes:header'
