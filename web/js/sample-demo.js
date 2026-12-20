@@ -15,7 +15,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=5';
+import { playPageSwarmTransition } from './swarm-intro.js?v=6';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.

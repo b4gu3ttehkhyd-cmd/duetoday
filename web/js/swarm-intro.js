@@ -30,6 +30,10 @@ import {
   selectSwarmTargets,
   stepSpring2D
 } from './swarm-intro-core.js?v=3';
+import {
+  createDueTodayLogoSvg,
+  createWordmarkLettersNode
+} from './motion-effects.js?v=1';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HARD_RELOAD_INTENT_TTL_MS = 10000;
@@ -189,6 +193,107 @@ export function suppressSwarmIntroForCurrentLoad() {
  * or Rebuild action (zero auto-scrolling, respects prefers-reduced-motion, and
  * interrupts cleanly on rapid clicks).
  */
+export function isDesktopSwarmAllowed() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const isStandalone =
+      window.navigator?.standalone === true ||
+      (typeof window.matchMedia === 'function' &&
+        (window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: fullscreen)').matches));
+    if (isStandalone) return false;
+    const ua = String(window.navigator?.userAgent || '');
+    if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) return false;
+    const vw = Number(window.innerWidth || 0);
+    if (vw > 0 && vw < 860) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function playIconIntroOverlay({ durationMs = 860, onComplete = null } = {}) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
+    return null;
+  }
+
+  if (prefersReducedMotionNow()) {
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
+    return null;
+  }
+
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = null;
+  }
+
+  const prevScrollOverflowHtml = document.documentElement.style.overflow;
+  const prevScrollOverflowBody = document.body.style.overflow;
+  document.documentElement.classList.add('swarm-scroll-locked');
+  document.body.classList.add('swarm-scroll-locked');
+
+  const overlay = document.createElement('div');
+  overlay.className = 'icon-intro-overlay';
+  overlay.setAttribute('data-testid', 'icon-intro-overlay');
+  overlay.setAttribute('aria-hidden', 'true');
+
+  const brand = document.createElement('div');
+  brand.className = 'boot-brand';
+  const stage = document.createElement('div');
+  stage.className = 'boot-logo-stage';
+  const logoSvg = createDueTodayLogoSvg({ mode: 'boot', size: 74 });
+  // Always play the full crisp icon reveal when opening the web app (never repeat-skipped)
+  logoSvg.classList.remove('dt-logo-repeat');
+  stage.appendChild(logoSvg);
+  brand.appendChild(stage);
+  overlay.appendChild(brand);
+  overlay.appendChild(createWordmarkLettersNode('DueToday'));
+  document.body.appendChild(overlay);
+
+  let done = false;
+  let iconHoldTimer = null;
+  let iconFadeTimer = null;
+
+  const unlockAndRemove = () => {
+    document.documentElement.classList.remove('swarm-scroll-locked');
+    document.body.classList.remove('swarm-scroll-locked');
+    document.documentElement.style.overflow = prevScrollOverflowHtml;
+    document.body.style.overflow = prevScrollOverflowBody;
+    overlay.remove();
+  };
+
+  const finish = ({ cancelled = false } = {}) => {
+    if (done) return;
+    done = true;
+    if (iconHoldTimer) {
+      window.clearTimeout(iconHoldTimer);
+      iconHoldTimer = null;
+    }
+    if (iconFadeTimer) {
+      window.clearTimeout(iconFadeTimer);
+      iconFadeTimer = null;
+    }
+    if (activeCleanup === cleanup) activeCleanup = null;
+    unlockAndRemove();
+    if (!cancelled && typeof onComplete === 'function') {
+      onComplete({ skipped: false, mode: 'icon' });
+    }
+  };
+
+  iconHoldTimer = window.setTimeout(() => {
+    if (done) return;
+    overlay.classList.add('is-fading-out');
+    iconFadeTimer = window.setTimeout(() => {
+      finish({ cancelled: false });
+    }, 260);
+  }, Math.max(400, durationMs));
+
+  const cleanup = () => finish({ cancelled: true });
+  activeCleanup = cleanup;
+  return cleanup;
+}
+
 export function playPageSwarmTransition(
   targetRoot,
   applyChangeFn,
@@ -222,11 +327,15 @@ export function playPageSwarmTransition(
     return null;
   }
 
+  // Web apps / mobile / standalone must never play scrolling ('full') swarm animations
+  const safeMode = isDesktopSwarmAllowed() && mode === 'full' ? 'full' : 'short';
+
   return startLandingSwarmIntro(rootEl, {
     durationMs,
     forceReplay: true,
-    forceMode: mode === 'full' ? 'full' : 'short',
+    forceMode: safeMode,
     ignoreAutostart: true,
+    skipIconIntro: true,
     onComplete
   });
 }
@@ -698,6 +807,7 @@ export function startLandingSwarmIntro(
     forceReplay = false,
     forceMode = null,
     ignoreAutostart = false,
+    skipIconIntro = false,
     onComplete = null
   } = {}
 ) {
@@ -712,13 +822,17 @@ export function startLandingSwarmIntro(
 
   const reducedMotion = prefersReducedMotionNow();
   const search = window.location?.search || '';
-  const reloadSignals = forceMode ? {} : collectBrowserReloadSignals();
+  const desktopAllowed = isDesktopSwarmAllowed();
+  const effectiveForceMode = !desktopAllowed
+    ? (forceMode === 'none' ? 'none' : 'short')
+    : forceMode;
+  const reloadSignals = effectiveForceMode ? {} : collectBrowserReloadSignals();
   const introMode = resolveSwarmIntroMode({
     reducedMotion,
     alreadyPlayedThisLoad: hasPlayedThisPageLoad,
     search,
     forceReplay,
-    forceMode,
+    forceMode: effectiveForceMode,
     ignoreAutostart,
     ...reloadSignals
   });
@@ -726,6 +840,24 @@ export function startLandingSwarmIntro(
   if (introMode === 'none') {
     if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
     return null;
+  }
+
+  // For mobile / installed web apps: play the crisp icon animation first,
+  // then chain directly into the SHORT non-scrolling swarm animation.
+  if (!desktopAllowed && !skipIconIntro && !forceReplay && !ignoreAutostart) {
+    hasPlayedThisPageLoad = true;
+    return playIconIntroOverlay({
+      onComplete: () => {
+        startLandingSwarmIntro(targetRoot, {
+          durationMs: durationMs || 1400,
+          forceReplay: true,
+          forceMode: 'short',
+          ignoreAutostart: true,
+          skipIconIntro: true,
+          onComplete
+        });
+      }
+    });
   }
 
   safeSessionSet(SWARM_SESSION_KEY, '1');

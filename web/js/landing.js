@@ -7,7 +7,7 @@ import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=5';
+import { playPageSwarmTransition } from './swarm-intro.js?v=6';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;

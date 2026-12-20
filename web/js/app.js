@@ -96,12 +96,12 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=105';
+import { renderLandingHub } from './landing.js?v=106';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=5';
+} from './swarm-intro.js?v=6';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=19';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=20';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -2653,18 +2653,41 @@ function getExternalMainWebsiteUrl() {
   try {
     const host = String(window.location.hostname || '').toLowerCase();
     if (host === 'duetodays.com' || host === 'www.duetodays.com') {
-      return 'https://duetodays.com/';
+      return 'https://duetodays.com/?view=website';
     }
     return `${window.location.origin}/?view=website`;
   } catch {
-    return 'https://duetodays.com/';
+    return 'https://duetodays.com/?view=website';
   }
 }
 
+function getExternalBrowserLaunchUrl() {
+  const httpsUrl = getExternalMainWebsiteUrl();
+  if (!platform.isStandalone) return httpsUrl;
+  try {
+    const parsed = new URL(httpsUrl);
+    const scheme = parsed.protocol.replace(/:$/, '') || 'https';
+    const hostAndPath = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (platform.isAndroid) {
+      return `intent://${hostAndPath}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(httpsUrl)};end;`;
+    }
+    if (platform.isIOS) {
+      return `x-safari-${scheme}://${hostAndPath}`;
+    }
+  } catch {
+    // Fallback to plain HTTPS URL
+  }
+  return httpsUrl;
+}
+
 function openExternalMainWebsite() {
-  const url = getExternalMainWebsiteUrl();
+  const launchUrl = getExternalBrowserLaunchUrl();
+  if (platform.isStandalone && (platform.isIOS || platform.isAndroid)) {
+    window.location.href = launchUrl;
+    return;
+  }
   const link = document.createElement('a');
-  link.href = url;
+  link.href = launchUrl;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.style.display = 'none';
@@ -5865,12 +5888,17 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           platform.isStandalone
             ? el(
                 'a',
-                {
-                  href: getExternalMainWebsiteUrl(),
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                  className: 'btn btn-outline btn-sm back-to-main-btn'
-                },
+                platform.isIOS || platform.isAndroid
+                  ? {
+                      href: getExternalBrowserLaunchUrl(),
+                      className: 'btn btn-outline btn-sm back-to-main-btn'
+                    }
+                  : {
+                      href: getExternalMainWebsiteUrl(),
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'btn btn-outline btn-sm back-to-main-btn'
+                    },
                 icon('external', 16),
                 'Open Main Website'
               )
@@ -7388,8 +7416,16 @@ async function bootstrap() {
       state.bootError = null;
       state.authBusy = false;
 
+      const forceLandingView = (() => {
+        try {
+          return new URLSearchParams(window.location.search).get('view') === 'website';
+        } catch {
+          return false;
+        }
+      })();
+
       if (user) {
-        state.showLanding = false;
+        state.showLanding = forceLandingView;
         state.authError = null;
         try {
           if (document.visibilityState === 'visible') {
@@ -7416,7 +7452,7 @@ async function bootstrap() {
           console.warn('Workspace startup warning:', setupErr?.message || setupErr);
         }
       } else if (!initialAuthResolved) {
-        if (isLocalWorkspaceSessionActive()) {
+        if (!forceLandingView && isLocalWorkspaceSessionActive()) {
           enterLocalWorkspace();
           initialAuthResolved = true;
           handleInitialUrlIntent();

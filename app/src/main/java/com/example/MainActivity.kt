@@ -154,6 +154,7 @@ import com.example.ui.components.AdminAiAccessDialog
 import com.example.ui.components.AllAnnouncementsSheet
 import com.example.ui.components.AnnouncementDetailSheet
 import com.example.ui.components.CourseVisibilitySheet
+import com.example.ui.components.DueTodayLaunchIntroOverlay
 import com.example.ui.components.LiquidGlassBottomNav
 import com.example.ui.components.LiquidGlassNavItem
 import com.example.ui.components.LiquidGlassNavRail
@@ -226,17 +227,25 @@ class MainActivity : ComponentActivity() {
                         navigationBarStyle = barStyle
                     )
                 }
-                DueTodayAuthGate(
-                    firebaseReady = firebaseReady,
-                    sharedImageUris = pendingSharedImages,
-                    onConsumeSharedImages = { pendingSharedImages = emptyList() },
-                    widgetLaunchTab = pendingWidgetTab,
-                    widgetQuickAction = pendingWidgetQuickAction,
-                    onConsumeWidgetDirective = {
-                        pendingWidgetTab = null
-                        pendingWidgetQuickAction = null
+                var showLaunchIntro by rememberSaveable { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DueTodayAuthGate(
+                        firebaseReady = firebaseReady,
+                        sharedImageUris = pendingSharedImages,
+                        onConsumeSharedImages = { pendingSharedImages = emptyList() },
+                        widgetLaunchTab = pendingWidgetTab,
+                        widgetQuickAction = pendingWidgetQuickAction,
+                        onConsumeWidgetDirective = {
+                            pendingWidgetTab = null
+                            pendingWidgetQuickAction = null
+                        }
+                    )
+                    if (showLaunchIntro) {
+                        DueTodayLaunchIntroOverlay(
+                            onFinished = { showLaunchIntro = false }
+                        )
                     }
-                )
+                }
             }
         }
     }
