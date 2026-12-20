@@ -863,11 +863,12 @@ a:hover {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(-8px) scale(0.985);
+  transform: translateY(-10px) scale(0.98);
   transform-origin: top center;
+  will-change: opacity, transform;
   transition:
-    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+    transform 0.22s cubic-bezier(0.4, 0, 0.2, 1),
     visibility 0s linear 0.22s;
 }
 
@@ -877,8 +878,8 @@ a:hover {
   pointer-events: auto;
   transform: translateY(0) scale(1);
   transition:
-    opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0s linear 0s;
 }
 
@@ -906,8 +907,8 @@ a:hover {
   align-items: center;
   justify-content: center;
   transition:
-    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .landing-nav-menu-btn:active {
@@ -936,10 +937,10 @@ a:hover {
   text-align: center;
   white-space: nowrap;
   transition:
-    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .landing-nav-link:hover,
@@ -970,8 +971,8 @@ a:hover {
   justify-content: center;
   opacity: 0.72;
   transition:
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.18s ease;
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.2s ease;
 }
 
 .landing-nav-item.is-dropdown-open > .landing-nav-link .landing-nav-caret {
@@ -987,10 +988,10 @@ a:hover {
   visibility: hidden;
   pointer-events: none;
   transition:
-    grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 0.24s;
+    grid-template-rows 0.26s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+    margin-top 0.26s cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 0.26s;
   margin-top: 0;
   min-width: 0;
 }
@@ -1002,9 +1003,9 @@ a:hover {
   pointer-events: auto;
   margin-top: 8px;
   transition:
-    grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    grid-template-rows 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    margin-top 0.3s cubic-bezier(0.16, 1, 0.3, 1),
     visibility 0s linear 0s;
 }
 
@@ -1028,27 +1029,28 @@ a:hover {
   border: 1px solid var(--border-subtle);
   background: var(--surface-variant);
   border-radius: var(--radius-md);
-  padding: 11px 12px;
+  padding: 12px 13px;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 11px;
   text-align: left;
   cursor: pointer;
   min-width: 0;
   max-width: 100%;
   color: var(--ink);
   transition:
-    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .landing-nav-option:hover {
   background: var(--surface);
   border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px -10px rgba(17, 24, 39, 0.22);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -10px rgba(17, 24, 39, 0.24);
 }
 
 .landing-nav-option:active {
@@ -1070,24 +1072,27 @@ a:hover {
   flex-shrink: 0;
   width: 32px;
   height: 32px;
+  margin-top: 1px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
+  transition:
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.22s ease;
 }
 
 .landing-nav-option:hover .landing-nav-option-icon {
-  transform: scale(1.06);
+  transform: scale(1.07);
   background: color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 .landing-nav-option-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -1095,15 +1100,18 @@ a:hover {
   font-family: var(--font-display);
   font-size: 13.5px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
   color: var(--ink);
+  text-wrap: balance;
   overflow-wrap: break-word;
 }
 
 .landing-nav-option-desc {
   font-size: 12px;
-  line-height: 1.38;
+  line-height: 1.42;
   color: var(--muted);
+  text-wrap: pretty;
   overflow-wrap: break-word;
 }
 
@@ -1128,6 +1136,7 @@ a:hover {
     visibility: visible;
     pointer-events: auto;
     transform: none;
+    will-change: auto;
     transition: none;
   }
 
@@ -1153,12 +1162,13 @@ a:hover {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transform: translate(-50%, -8px) scale(0.985);
+    transform: translate(-50%, -10px) scale(0.978);
     transform-origin: top center;
+    will-change: opacity, transform;
     transition:
-      opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      visibility 0s linear 0.2s;
+      opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+      transform 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+      visibility 0s linear 0.22s;
   }
 
   /* Invisible hover bridge so moving pointer from nav item into dropdown never drops hover */
@@ -1178,8 +1188,8 @@ a:hover {
     pointer-events: auto;
     transform: translate(-50%, 0) scale(1);
     transition:
-      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
       visibility 0s linear 0s;
   }
 
@@ -1193,11 +1203,39 @@ a:hover {
     padding: 13px 14px;
     background: transparent;
     border-color: transparent;
+    opacity: 0;
+    transform: translateY(5px);
+    transition:
+      background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .landing-nav-option:hover {
+  .landing-nav-item.is-dropdown-open .landing-nav-option {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .landing-nav-item.is-dropdown-open .landing-nav-option:nth-child(2) {
+    transition-delay: 28ms;
+  }
+
+  .landing-nav-item.is-dropdown-open .landing-nav-option:nth-child(3) {
+    transition-delay: 56ms;
+  }
+
+  .landing-nav-item.is-dropdown-open .landing-nav-option:hover {
+    transition-delay: 0ms;
     background: var(--surface-variant);
     border-color: var(--border-subtle);
+    transform: translateY(-2px);
+  }
+
+  .landing-nav-item.is-dropdown-open .landing-nav-option:active {
+    transition-delay: 0ms;
+    transform: translateY(0) scale(0.98);
   }
 
   .landing-nav-option.is-active,
@@ -1219,22 +1257,22 @@ a:hover {
 @keyframes landingPageEnterForward {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(18px) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes landingPageEnterBack {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-14px) scale(0.994);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -1246,32 +1284,32 @@ a:hover {
   flex-direction: column;
   gap: 64px;
   transition:
-    opacity 0.13s cubic-bezier(0.4, 0, 1, 1),
-    transform 0.13s cubic-bezier(0.4, 0, 1, 1);
+    opacity 0.155s cubic-bezier(0.4, 0, 1, 1),
+    transform 0.155s cubic-bezier(0.4, 0, 1, 1);
 }
 
 .landing-inner.is-page-exiting-forward {
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(-10px) scale(0.992);
 }
 
 .landing-inner.is-page-exiting-back {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(10px) scale(0.992);
 }
 
 .landing-inner.is-page-entering-forward {
-  animation: landingPageEnterForward 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: landingPageEnterForward 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .landing-inner.is-page-entering-back {
-  animation: landingPageEnterBack 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: landingPageEnterBack 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .landing-subpage-view {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 28px;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -1291,14 +1329,22 @@ a:hover {
   color: var(--ink);
   border: 1px solid var(--outline);
   transition:
-    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.18s ease;
+    background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s ease;
+}
+
+.landing-subpage-back-btn svg {
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .landing-subpage-back-btn:hover:not(:disabled) {
   background: var(--surface-variant);
-  transform: translateX(-2px);
+  border-color: color-mix(in srgb, var(--ink) 22%, var(--outline));
+}
+
+.landing-subpage-back-btn:hover:not(:disabled) svg {
+  transform: translateX(-3px);
 }
 
 .landing-subpage-back-btn:active:not(:disabled) {
@@ -1312,6 +1358,103 @@ a:hover {
   width: 100%;
   max-width: 860px;
   margin: 0 auto;
+}
+
+/* Dedicated internal guide pages — coherent editorial columns with connected typography */
+.subpage-guide-section {
+  gap: 32px;
+}
+
+.subpage-guide-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px 32px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 24px;
+}
+
+@media (min-width: 780px) {
+  .subpage-guide-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px 36px;
+  }
+}
+
+.subpage-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.subpage-guide-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.subpage-guide-card-head .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
+}
+
+.subpage-guide-icon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+.subpage-guide-card p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.subpage-guide-detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
+  max-width: 720px;
+}
+
+.subpage-guide-detail-block .heading-md {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.subpage-guide-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--text-secondary);
+}
+
+.subpage-guide-list li {
+  text-wrap: pretty;
+}
+
+.subpage-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .platform-grid.platform-grid-single {
@@ -1350,9 +1493,16 @@ a:hover {
   .landing-nav-option-icon,
   .landing-nav-menu-btn,
   .landing-subpage-back-btn,
+  .landing-subpage-back-btn svg,
   .landing-inner {
     transition: none !important;
+    transition-delay: 0ms !important;
     animation: none !important;
+  }
+
+  .landing-nav-option {
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .landing-inner.is-page-exiting-forward,
@@ -1882,6 +2032,7 @@ a:hover {
   font-size: 15.5px;
   line-height: 1.62;
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 /* Features Section — Asymmetric Split Lead + Ruled Editorial Columns */
@@ -1938,9 +2089,15 @@ a:hover {
   padding: 20px 0 4px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   box-shadow: none;
   min-width: 0;
+}
+
+.feature-card .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
 }
 
 .feature-card-lead {
@@ -1956,7 +2113,7 @@ a:hover {
   background: transparent;
   color: var(--primary);
   justify-content: flex-start;
-  margin-bottom: 2px;
+  margin-bottom: 0;
 }
 
 .feature-card .platform-icon-box.terracotta {
@@ -1972,20 +2129,22 @@ a:hover {
 .feature-card p {
   margin: 0;
   font-size: 14.5px;
-  line-height: 1.62;
+  line-height: 1.6;
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 .feature-lead-copy {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .feature-lead-copy .heading-md {
   font-size: clamp(20px, 2.2vw, 24px);
   letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 .feature-lead-preview {
@@ -2086,9 +2245,15 @@ a:hover {
   padding: 20px 0 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   box-shadow: none;
   min-width: 0;
+}
+
+.workflow-step .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
 }
 
 .workflow-num {
@@ -2108,8 +2273,9 @@ a:hover {
 .workflow-step p {
   margin: 0;
   font-size: 14.5px;
-  line-height: 1.62;
+  line-height: 1.6;
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 /* Platforms — Structured 3-Column Comparison Matrix */
@@ -2133,12 +2299,23 @@ a:hover {
   border: none;
   border-top: 1px solid var(--border-subtle);
   border-radius: 0;
-  padding: 26px 0;
+  padding: 24px 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   box-shadow: none;
   min-width: 0;
+}
+
+.platform-card .heading-md {
+  margin: 0;
+  line-height: 1.26;
+  text-wrap: balance;
+}
+
+.platform-card p {
+  line-height: 1.56;
+  text-wrap: pretty;
 }
 
 .platform-card:first-child {
@@ -2149,7 +2326,7 @@ a:hover {
   .platform-card {
     border-top: none;
     border-left: 1px solid var(--border-subtle);
-    padding: 28px 26px;
+    padding: 26px 26px;
   }
 
   .platform-card:first-child {
@@ -2171,7 +2348,8 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .platform-icon-box {
@@ -2210,10 +2388,14 @@ a:hover {
   padding-left: 18px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   font-size: 13.5px;
   line-height: 1.52;
   color: var(--muted);
+}
+
+.step-list li {
+  text-wrap: pretty;
 }
 
 /* Privacy & Trust Band — Architectural Split Strip */
@@ -2229,6 +2411,16 @@ a:hover {
   flex-direction: column;
   gap: 18px;
   box-shadow: none;
+}
+
+.trust-banner .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
+}
+
+.trust-banner p {
+  text-wrap: pretty;
 }
 
 @media (min-width: 780px) {
@@ -2351,11 +2543,18 @@ a:hover {
   min-width: 0;
 }
 
+.canvas-step-body .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
+}
+
 .canvas-step-body p {
   margin: 0;
   font-size: 14.5px;
   line-height: 1.6;
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 .canvas-path-chip {
@@ -2399,7 +2598,7 @@ a:hover {
 .closing-cta-copy {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   max-width: 620px;
 }
 
@@ -2410,6 +2609,7 @@ a:hover {
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.025em;
+  text-wrap: balance;
   color: #FFFFFF;
 }
 
@@ -2417,6 +2617,7 @@ a:hover {
   margin: 0;
   font-size: 14.5px;
   line-height: 1.58;
+  text-wrap: pretty;
   color: rgba(242, 246, 252, 0.82);
 }
 
@@ -11890,6 +12091,17 @@ body::-webkit-scrollbar,
   min-width: 0;
 }
 
+.proof-col .heading-md {
+  margin: 0;
+  line-height: 1.28;
+  text-wrap: balance;
+}
+
+.proof-col p,
+.changelog-item span {
+  text-wrap: pretty;
+}
+
 .changelog-list {
   display: flex;
   flex-direction: column;
@@ -11994,6 +12206,7 @@ body::-webkit-scrollbar,
   line-height: 1.4;
   color: var(--ink);
   text-align: left;
+  text-wrap: balance;
   cursor: pointer;
   list-style: none;
 }
@@ -12006,7 +12219,7 @@ body::-webkit-scrollbar,
   flex-shrink: 0;
   display: inline-flex;
   color: var(--muted);
-  transition: transform 0.18s ease;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .faq-item[open] .faq-chevron {
@@ -12014,11 +12227,12 @@ body::-webkit-scrollbar,
 }
 
 .faq-answer {
-  margin: 12px 0 0;
+  margin: 10px 0 0;
   font-size: 14.5px;
-  line-height: 1.65;
+  line-height: 1.64;
   color: var(--text-secondary);
   text-align: left;
+  text-wrap: pretty;
   max-width: 68ch;
 }
 

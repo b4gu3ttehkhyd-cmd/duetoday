@@ -16,22 +16,23 @@ const LANDING_NAV_ITEMS = [
     id: 'features',
     label: 'Features',
     href: '#features',
+    defaultPageId: 'features-overview',
     options: [
       {
-        pageId: 'features',
+        pageId: 'features-overview',
         label: 'Core Features',
         desc: 'Courses, deadlines, grades & timetable',
         iconName: 'sparkle'
       },
       {
-        pageId: 'showcase',
+        pageId: 'features-showcase',
         label: 'Sync & Scan Showcase',
         desc: 'Read-only Canvas sync & timetable scan',
         iconName: 'scan'
       },
       {
-        pageId: 'workflow',
-        label: 'How It Works',
+        pageId: 'features-workflow',
+        label: 'Daily Workflow',
         desc: 'Three-step setup from Canvas to calm',
         iconName: 'today'
       }
@@ -41,24 +42,25 @@ const LANDING_NAV_ITEMS = [
     id: 'canvas-setup',
     label: 'Canvas Setup',
     href: '#canvas-setup',
+    defaultPageId: 'canvas-walkthrough',
     options: [
       {
-        pageId: 'canvas-setup',
-        label: 'Setup Walkthrough',
-        desc: 'Connect hkaa.instructure.com in 4 steps',
+        pageId: 'canvas-walkthrough',
+        label: '4-Step Walkthrough',
+        desc: 'Connect hkaa.instructure.com step by step',
         iconName: 'refresh'
       },
       {
-        pageId: 'workflow',
-        label: 'How It Works',
-        desc: 'From Canvas token to synced schedule',
-        iconName: 'today'
+        pageId: 'canvas-token-guide',
+        label: 'Access Token Guide',
+        desc: 'Create, name & revoke your Canvas token',
+        iconName: 'lock'
       },
       {
-        pageId: 'privacy',
-        label: 'Token Security',
-        desc: 'Device-only token & read-only access',
-        iconName: 'lock'
+        pageId: 'canvas-shared-devices',
+        label: 'Shared Computers',
+        desc: 'Session-Only Mode for school labs & libraries',
+        iconName: 'screen'
       }
     ]
   },
@@ -66,24 +68,25 @@ const LANDING_NAV_ITEMS = [
     id: 'platforms',
     label: 'Platforms',
     href: '#get-app',
+    defaultPageId: 'platforms-all',
     options: [
       {
-        pageId: 'platforms',
-        label: 'All Platforms',
-        desc: 'Compare Android, iPhone & Web',
-        iconName: 'screen'
-      },
-      {
-        pageId: 'platform-android',
-        label: 'Android APK',
+        pageId: 'platforms-android',
+        label: 'Android App (APK)',
         desc: 'Direct APK with home screen widgets',
         iconName: 'android'
       },
       {
-        pageId: 'platform-ios-web',
-        label: 'iPhone & Web',
-        desc: 'iPhone Home Screen PWA & web app',
+        pageId: 'platforms-iphone',
+        label: 'iPhone & iPad (PWA)',
+        desc: 'Add to Home Screen directly from Safari',
         iconName: 'apple'
+      },
+      {
+        pageId: 'platforms-web',
+        label: 'Web Workspace',
+        desc: 'Full planner in any laptop or school browser',
+        iconName: 'globe'
       }
     ]
   },
@@ -91,24 +94,25 @@ const LANDING_NAV_ITEMS = [
     id: 'faq',
     label: 'FAQ',
     href: '#faq',
+    defaultPageId: 'faq-questions',
     options: [
       {
-        pageId: 'faq',
+        pageId: 'faq-questions',
         label: 'Common Questions',
-        desc: 'Tokens, sync, privacy & devices',
+        desc: 'Tokens, grades, Chromebooks & installs',
         iconName: 'chat'
       },
       {
-        pageId: 'updates',
+        pageId: 'faq-updates',
         label: 'Recent Updates',
-        desc: 'Latest changes & student feedback',
+        desc: 'Latest improvements & HKAA student notes',
         iconName: 'history'
       },
       {
-        pageId: 'accessibility',
-        label: 'Accessibility',
-        desc: 'Keyboard, reduced motion & visual support',
-        iconName: 'check'
+        pageId: 'faq-support',
+        label: 'Help & Feedback',
+        desc: 'Troubleshooting checks & direct support',
+        iconName: 'mail'
       }
     ]
   },
@@ -116,24 +120,25 @@ const LANDING_NAV_ITEMS = [
     id: 'privacy',
     label: 'Privacy',
     href: '#privacy',
+    defaultPageId: 'privacy-policy',
     options: [
       {
-        pageId: 'privacy',
+        pageId: 'privacy-policy',
         label: 'Privacy Policy',
-        desc: 'Your academic data & device-only token',
+        desc: 'Full policy on data handling & security',
         iconName: 'shield'
       },
       {
-        pageId: 'terms',
-        label: 'Terms of Use',
-        desc: 'Read-only Canvas use & account terms',
-        iconName: 'file'
+        pageId: 'privacy-data-control',
+        label: 'Data & Device Storage',
+        desc: 'What stays on-device vs. synced privately',
+        iconName: 'lock'
       },
       {
-        pageId: 'accessibility',
-        label: 'Accessibility',
-        desc: 'Inclusive design & accessibility statement',
-        iconName: 'check'
+        pageId: 'privacy-account-deletion',
+        label: 'Delete Anytime',
+        desc: 'Erase your workspace & revoke Canvas access',
+        iconName: 'trash'
       }
     ]
   },
@@ -141,57 +146,85 @@ const LANDING_NAV_ITEMS = [
     id: 'terms',
     label: 'Terms',
     href: '#terms',
+    defaultPageId: 'terms-of-use',
     options: [
       {
-        pageId: 'terms',
+        pageId: 'terms-of-use',
         label: 'Terms of Use',
-        desc: 'Usage terms & account deletion rights',
+        desc: 'Service terms & account responsibilities',
         iconName: 'file'
       },
       {
-        pageId: 'privacy',
-        label: 'Privacy Policy',
-        desc: 'Data ownership & delete anytime',
-        iconName: 'shield'
+        pageId: 'terms-accessibility',
+        label: 'Accessibility',
+        desc: 'Keyboard, reduced motion & visual support',
+        iconName: 'check'
       },
       {
-        pageId: 'accessibility',
-        label: 'Accessibility',
-        desc: 'Keyboard navigation & motion support',
-        iconName: 'check'
+        pageId: 'terms-acceptable-use',
+        label: 'Read-Only & School Use',
+        desc: 'HKAA eligibility & read-only Canvas scope',
+        iconName: 'bookmark'
       }
     ]
   }
 ];
 
+const LANDING_PAGE_ALIASES = {
+  features: 'features-overview',
+  showcase: 'features-showcase',
+  workflow: 'features-workflow',
+  'canvas-setup': 'canvas-walkthrough',
+  platforms: 'platforms-all',
+  faq: 'faq-questions',
+  updates: 'faq-updates',
+  privacy: 'privacy-policy',
+  terms: 'terms-of-use',
+  accessibility: 'terms-accessibility'
+};
+
 const VALID_LANDING_PAGES = new Set([
-  'features',
-  'showcase',
-  'workflow',
-  'updates',
-  'canvas-setup',
-  'platforms',
-  'platform-android',
-  'platform-ios-web',
-  'faq',
-  'privacy',
-  'terms',
-  'accessibility'
+  'features-overview',
+  'features-showcase',
+  'features-workflow',
+  'canvas-walkthrough',
+  'canvas-token-guide',
+  'canvas-shared-devices',
+  'platforms-all',
+  'platforms-android',
+  'platforms-iphone',
+  'platforms-web',
+  'faq-questions',
+  'faq-updates',
+  'faq-support',
+  'privacy-policy',
+  'privacy-data-control',
+  'privacy-account-deletion',
+  'terms-of-use',
+  'terms-accessibility',
+  'terms-acceptable-use'
 ]);
 
 const NAV_PAGE_PARENT = {
-  features: 'features',
-  showcase: 'features',
-  workflow: 'features',
-  'canvas-setup': 'canvas-setup',
-  platforms: 'platforms',
-  'platform-android': 'platforms',
-  'platform-ios-web': 'platforms',
-  faq: 'faq',
-  updates: 'faq',
-  privacy: 'privacy',
-  accessibility: 'privacy',
-  terms: 'terms'
+  'features-overview': 'features',
+  'features-showcase': 'features',
+  'features-workflow': 'features',
+  'canvas-walkthrough': 'canvas-setup',
+  'canvas-token-guide': 'canvas-setup',
+  'canvas-shared-devices': 'canvas-setup',
+  'platforms-all': 'platforms',
+  'platforms-android': 'platforms',
+  'platforms-iphone': 'platforms',
+  'platforms-web': 'platforms',
+  'faq-questions': 'faq',
+  'faq-updates': 'faq',
+  'faq-support': 'faq',
+  'privacy-policy': 'privacy',
+  'privacy-data-control': 'privacy',
+  'privacy-account-deletion': 'privacy',
+  'terms-of-use': 'terms',
+  'terms-accessibility': 'terms',
+  'terms-acceptable-use': 'terms'
 };
 
 function clearScrollRevealPending(root) {
@@ -658,33 +691,113 @@ export function renderLandingHub({
     );
 
     let bodyNodes = [];
-    if (pageId === 'features') {
-      bodyNodes = [
-        renderFeaturesSection(),
-        renderInteractiveMotionShowcase({ onOpenDemo }),
-        renderWorkflowSection()
-      ];
-    } else if (pageId === 'showcase') {
+    if (pageId === 'features-overview') {
+      bodyNodes = [renderFeaturesSection()];
+    } else if (pageId === 'features-showcase') {
       bodyNodes = [renderInteractiveMotionShowcase({ onOpenDemo })];
-    } else if (pageId === 'workflow') {
-      bodyNodes = [renderWorkflowSection(), renderCommunityAndChangelogSection({ onOpenFeedback })];
-    } else if (pageId === 'updates') {
-      bodyNodes = [renderCommunityAndChangelogSection({ onOpenFeedback })];
-    } else if (pageId === 'canvas-setup') {
+    } else if (pageId === 'features-workflow') {
+      bodyNodes = [renderWorkflowSection()];
+    } else if (pageId === 'canvas-walkthrough') {
       bodyNodes = [
         renderCanvasWalkthroughSection({
-          onOpenPrivacy: () => navigateLandingPage('privacy'),
-          onOpenTerms: () => navigateLandingPage('terms'),
-          onOpenAccessibility: () => navigateLandingPage('accessibility')
+          onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
+          onOpenTerms: () => navigateLandingPage('terms-of-use'),
+          onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
         })
       ];
-    } else if (pageId === 'platforms') {
+    } else if (pageId === 'canvas-token-guide') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'canvas-token-guide-page',
+          heading: 'Canvas Access Token Guide',
+          desc: 'DueToday connects to Hong Kong Adventist Academy Canvas (hkaa.instructure.com) using a personal read-only Access Token that you control—never your Canvas password.',
+          pillars: [
+            {
+              iconName: 'lock',
+              title: 'Device-only storage',
+              body: 'Your Access Token is saved locally on your browser or Android device and sent only to read your courses, assignments, grades, and announcements from hkaa.instructure.com.'
+            },
+            {
+              iconName: 'refresh',
+              title: 'Easy to name and set expiry',
+              body: 'In Canvas under Profile → Settings → Approved Integrations → + New Access Token, name the token "DueToday" and optionally set an expiration date for the end of the term.'
+            },
+            {
+              iconName: 'trash',
+              title: 'Instant revocation anytime',
+              body: 'Deleting the "DueToday" token inside Canvas Approved Integrations cuts off sync access immediately—even if you are away from your phone or laptop.'
+            }
+          ],
+          detailsTitle: 'Quick token checklist',
+          details: [
+            'Use hkaa.instructure.com (without https://) as your Canvas school domain.',
+            'Copy the entire token string once Canvas displays it—Canvas hides it after you close the dialog.',
+            'If sync ever stops after a semester ends, generate a fresh token and paste it in Account → Manage Canvas.'
+          ],
+          actions: [
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('canvas-walkthrough') },
+              'Open 4-Step Walkthrough'
+            ),
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('canvas-shared-devices') },
+              'Using a Shared Computer?'
+            )
+          ]
+        })
+      ];
+    } else if (pageId === 'canvas-shared-devices') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'canvas-shared-devices-page',
+          heading: 'Using DueToday on Shared Computers',
+          desc: 'Checking assignments from a school library desktop, lab PC, or borrowed Chromebook? Session-Only Mode keeps your Canvas Access Token out of persistent browser storage.',
+          pillars: [
+            {
+              iconName: 'screen',
+              title: 'Session-Only Mode',
+              body: 'Toggle Session-Only Mode when linking Canvas so your token lives strictly in temporary tab session memory and disappears automatically the moment you close the browser tab.'
+            },
+            {
+              iconName: 'logout',
+              title: 'Clean sign-out wipe',
+              body: 'Clicking Sign Out in Account settings clears locally cached coursework, announcements, and stored tokens on that device immediately.'
+            },
+            {
+              iconName: 'mail',
+              title: 'School-friendly sign-in',
+              body: 'If a school Chromebook blocks the Google sign-in popup, sign in to the exact same workspace using Email & Password or a One-Time Email Link.'
+            }
+          ],
+          detailsTitle: 'Best practices on lab or library devices',
+          details: [
+            'Enable Session-Only Mode before pasting your Canvas Access Token on any shared computer.',
+            'Avoid saving your Canvas token in browser autofill or password managers on public machines.',
+            'Sign out of DueToday and close the browser window when you finish studying.'
+          ],
+          actions: [
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-primary btn-sm', disabled: !firebaseReady, onClick: handleGetStarted },
+              user ? 'Open My Workspace' : 'Get started'
+            ),
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('privacy-data-control') },
+              'Review Data & Device Storage'
+            )
+          ]
+        })
+      ];
+    } else if (pageId === 'platforms-all') {
       bodyNodes = [renderPlatformsSection()];
-    } else if (pageId === 'platform-android') {
+    } else if (pageId === 'platforms-android') {
       bodyNodes = [
         el(
           'section',
-          { id: 'get-app', className: 'landing-section', 'aria-label': 'Android APK download' },
+          { id: 'get-app-android', className: 'landing-section', 'aria-label': 'Android APK download' },
           el(
             'div',
             { className: 'section-intro' },
@@ -692,7 +805,7 @@ export function renderLandingHub({
             el(
               'p',
               { className: 'section-intro-desc' },
-              'Install the direct Android APK with native home screen widgets, live notifications, and automatic sync with your web workspace.'
+              'Install DueToday directly on Android for native home screen widgets, local deadline reminders, timetable scanning, and real-time sync with your web workspace.'
             )
           ),
           el(
@@ -702,32 +815,109 @@ export function renderLandingHub({
           )
         )
       ];
-    } else if (pageId === 'platform-ios-web') {
+    } else if (pageId === 'platforms-iphone') {
       bodyNodes = [
         el(
           'section',
-          { id: 'get-app', className: 'landing-section', 'aria-label': 'iPhone and Web platforms' },
+          { id: 'get-app-iphone', className: 'landing-section', 'aria-label': 'iPhone and iPad Home Screen App' },
           el(
             'div',
             { className: 'section-intro' },
-            el('h2', { className: 'heading-lg' }, 'iPhone Home Screen App & Web Workspace'),
+            el('h2', { className: 'heading-lg' }, 'iPhone & iPad Home Screen App (PWA)'),
             el(
               'p',
               { className: 'section-intro-desc' },
-              'Use DueToday in any browser on your laptop or add it directly to your iPhone Home Screen as a full-screen app.'
+              'Add DueToday from Safari straight to your Home Screen—no App Store required. Launches full-screen with smooth gestures and stays synced with your laptop.'
             )
           ),
           el(
             'div',
-            { className: 'platform-grid platform-grid-two' },
-            renderIosCard({ platform, onOpenIosGuide }),
+            { className: 'platform-grid platform-grid-single' },
+            renderIosCard({ platform, onOpenIosGuide })
+          )
+        )
+      ];
+    } else if (pageId === 'platforms-web') {
+      bodyNodes = [
+        el(
+          'section',
+          { id: 'get-app-web', className: 'landing-section', 'aria-label': 'Web Workspace' },
+          el(
+            'div',
+            { className: 'section-intro' },
+            el('h2', { className: 'heading-lg' }, 'Web Workspace'),
+            el(
+              'p',
+              { className: 'section-intro-desc' },
+              'Plan your week from any laptop, desktop, or school Chromebook browser with live Canvas sync, smooth interactive sliders, and Session-Only Mode for shared devices.'
+            )
+          ),
+          el(
+            'div',
+            { className: 'platform-grid platform-grid-single' },
             renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo })
           )
         )
       ];
-    } else if (pageId === 'faq') {
+    } else if (pageId === 'faq-questions') {
       bodyNodes = [renderFaqSection()];
-    } else if (pageId === 'privacy') {
+    } else if (pageId === 'faq-updates') {
+      bodyNodes = [renderCommunityAndChangelogSection({ onOpenFeedback })];
+    } else if (pageId === 'faq-support') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'faq-support-page',
+          heading: 'Help & Direct Support',
+          desc: 'Stuck on Canvas sync, school login, or a timetable quirk? Check the quick fixes below or reach out directly—DueToday is actively maintained with HKAA students.',
+          pillars: [
+            {
+              iconName: 'refresh',
+              title: 'Canvas token expired or rejected',
+              body: 'Confirm the domain is hkaa.instructure.com without https://, then generate a fresh token in Canvas Approved Integrations and paste it into Account → Manage Canvas.'
+            },
+            {
+              iconName: 'today',
+              title: 'Missing class grade or assignment',
+              body: 'Open Account → Synced Courses to verify the course is toggled on for assignments and grades. Some teachers hide total grade percentages inside Canvas.'
+            },
+            {
+              iconName: 'mail',
+              title: 'Direct student & school IT contact',
+              body: `Email ${SUPPORT_EMAIL} or use the in-app feedback form to report bugs, suggest exam-week features, or ask school IT security questions.`
+            }
+          ],
+          detailsTitle: 'Before sending a bug report',
+          details: [
+            'Include whether you are using Web, iPhone Home Screen App, or Android APK.',
+            'Describe what you tapped and what you expected to see—no need to include your Canvas token.',
+            'For login issues on managed school Chromebooks, try Email & Password or One-Time Email Link.'
+          ],
+          actions: [
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => {
+                  if (typeof onOpenFeedback === 'function') {
+                    onOpenFeedback({ category: 'bug' });
+                  } else {
+                    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=DueToday%20Support`;
+                  }
+                }
+              },
+              icon('mail', 15),
+              'Send feedback directly to DueToday'
+            ),
+            el(
+              'a',
+              { href: `mailto:${SUPPORT_EMAIL}`, className: 'btn btn-outline btn-sm' },
+              SUPPORT_EMAIL
+            )
+          ]
+        })
+      ];
+    } else if (pageId === 'privacy-policy') {
       bodyNodes = [
         el(
           'article',
@@ -741,7 +931,93 @@ export function renderLandingHub({
           })
         )
       ];
-    } else if (pageId === 'terms') {
+    } else if (pageId === 'privacy-data-control') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'privacy-data-control-page',
+          heading: 'Data & Device Storage',
+          desc: 'See the exact boundary between what stays strictly on your own device and what syncs privately to your DueToday account across web, Android, and iPhone.',
+          pillars: [
+            {
+              iconName: 'lock',
+              title: 'Strictly on your device',
+              body: 'Your Canvas Access Token and temporary sync cache stay in your device storage (or temporary session memory in Session-Only Mode) and are never stored in shared tables.'
+            },
+            {
+              iconName: 'cloud',
+              title: 'Private account sync',
+              body: 'Your weekly timetable, custom classes, manual tasks, study notes, and reminder settings are isolated under your authenticated Firebase user ID so only you can access them.'
+            },
+            {
+              iconName: 'shield',
+              title: 'Zero ads & zero tracking resale',
+              body: 'DueToday has no advertising SDKs, no third-party data brokers, and no analytics selling student coursework or grades.'
+            }
+          ],
+          detailsTitle: 'Read-only Canvas proxy boundary',
+          details: [
+            'The live Canvas proxy only allows read-only GET requests to hkaa.instructure.com.',
+            'DueToday cannot submit assignments, modify grades, delete files, or post messages in Canvas.',
+            'You can inspect the full legal details in the Privacy Policy or erase your account anytime.'
+          ],
+          actions: [
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('privacy-policy') },
+              'Read Privacy Policy'
+            ),
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('privacy-account-deletion') },
+              'How Delete Anytime Works'
+            )
+          ]
+        })
+      ];
+    } else if (pageId === 'privacy-account-deletion') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'privacy-account-deletion-page',
+          heading: 'Delete Anytime',
+          desc: 'Your academic workspace belongs strictly to you. Disconnect Canvas, wipe local device data, or permanently delete your DueToday account whenever you choose.',
+          pillars: [
+            {
+              iconName: 'trash',
+              title: 'Permanent account deletion',
+              body: 'Inside the app, open Account → Your Data & Privacy to permanently delete your synced classes, tasks, notes, preferences, and authentication account.'
+            },
+            {
+              iconName: 'lock',
+              title: 'Revoke Canvas token separately',
+              body: 'In Canvas (Profile → Settings → Approved Integrations), delete the "DueToday" token to immediately invalidate API access from Canvas’s side as well.'
+            },
+            {
+              iconName: 'logout',
+              title: 'Instant local device cleanup',
+              body: 'Signing out or disconnecting Canvas wipes locally cached assignments, announcements, and stored tokens from your browser or phone right away.'
+            }
+          ],
+          detailsTitle: 'What happens when you delete your account',
+          details: [
+            'Your cloud workspace document and user profile under Firebase are permanently removed.',
+            'Your local browser storage and cached Canvas data on the current device are cleared immediately.',
+            'Because deletion is permanent, you will start fresh if you decide to create a new account later.'
+          ],
+          actions: [
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('privacy-policy') },
+              'Read Full Privacy Policy'
+            ),
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('faq-support') },
+              'Contact Support'
+            )
+          ]
+        })
+      ];
+    } else if (pageId === 'terms-of-use') {
       bodyNodes = [
         el(
           'article',
@@ -751,12 +1027,12 @@ export function renderLandingHub({
             mode: 'page',
             headingId: 'landing-terms-title',
             subtitleId: 'landing-terms-subtitle',
-            onOpenPrivacy: () => navigateLandingPage('privacy'),
-            onOpenAccessibility: () => navigateLandingPage('accessibility')
+            onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
+            onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
           })
         )
       ];
-    } else if (pageId === 'accessibility') {
+    } else if (pageId === 'terms-accessibility') {
       bodyNodes = [
         el(
           'article',
@@ -767,11 +1043,54 @@ export function renderLandingHub({
             mode: 'page',
             headingId: 'landing-accessibility-title',
             subtitleId: 'landing-accessibility-subtitle',
-            onOpenPrivacy: () => navigateLandingPage('privacy'),
-            onOpenTerms: () => navigateLandingPage('terms'),
+            onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
+            onOpenTerms: () => navigateLandingPage('terms-of-use'),
             onOpenFeedback
           })
         )
+      ];
+    } else if (pageId === 'terms-acceptable-use') {
+      bodyNodes = [
+        renderDedicatedGuideSection({
+          id: 'terms-acceptable-use-page',
+          heading: 'Read-Only & School Use',
+          desc: 'DueToday is an independent student-built planner tailored for Hong Kong Adventist Academy students—designed to keep you organized without altering official school records.',
+          pillars: [
+            {
+              iconName: 'shield',
+              title: 'Read-only Canvas LMS scope',
+              body: 'DueToday only reads course lists, due dates, grades, and announcements from hkaa.instructure.com. Official assignment submissions and teacher messages always stay in Canvas.'
+            },
+            {
+              iconName: 'bookmark',
+              title: 'Independent student project',
+              body: 'DueToday (duetodays.com) is built independently for HKAA students and is not officially endorsed by or affiliated with Instructure or Hong Kong Adventist Academy.'
+            },
+            {
+              iconName: 'check',
+              title: 'Verify official deadlines',
+              body: 'Use DueToday to stay calm and ahead each week, and always double-check high-stakes exam times or submission confirmations directly in Canvas.'
+            }
+          ],
+          detailsTitle: 'Acceptable use guidelines',
+          details: [
+            'Only connect your own personal Canvas Access Token—never share or enter another student’s token.',
+            'Do not attempt to bypass read-only limits or use the proxy for non-HKAA domains.',
+            'Reach out to duetodaysupport@gmail.com for any school IT or student policy questions.'
+          ],
+          actions: [
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-primary btn-sm', onClick: () => navigateLandingPage('terms-of-use') },
+              'Read Full Terms of Use'
+            ),
+            el(
+              'button',
+              { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => navigateLandingPage('terms-accessibility') },
+              'Accessibility Statement'
+            )
+          ]
+        })
       ];
     }
 
@@ -783,9 +1102,9 @@ export function renderLandingHub({
         apkFilename,
         appVersion,
         onOpenFeedback,
-        onOpenPrivacy: () => navigateLandingPage('privacy'),
-        onOpenTerms: () => navigateLandingPage('terms'),
-        onOpenAccessibility: () => navigateLandingPage('accessibility')
+        onOpenPrivacy: () => navigateLandingPage('privacy-policy'),
+        onOpenTerms: () => navigateLandingPage('terms-of-use'),
+        onOpenAccessibility: () => navigateLandingPage('terms-accessibility')
       })
     ];
   };
@@ -800,8 +1119,14 @@ export function renderLandingHub({
     );
   }
 
+  function resolveLandingPageId(pageId) {
+    if (!pageId) return null;
+    const resolved = LANDING_PAGE_ALIASES[pageId] || pageId;
+    return VALID_LANDING_PAGES.has(resolved) ? resolved : null;
+  }
+
   function navigateLandingPage(pageId) {
-    const validPage = pageId && VALID_LANDING_PAGES.has(pageId) ? pageId : null;
+    const validPage = resolveLandingPageId(pageId);
     const prevPage = activeLandingPage;
     setOpenDropdown(null);
     setMobileMenuOpen(false);
@@ -847,18 +1172,25 @@ export function renderLandingHub({
 
       if (animateEnter) {
         const enterClass = isReturningHome ? 'is-page-entering-back' : 'is-page-entering-forward';
-        void mainEl.offsetWidth;
-        mainEl.classList.add(enterClass);
-        const finishEnter = () => {
+        const startEnter = () => {
           if (token !== navTransitionToken || !mainEl) return;
-          mainEl.classList.remove(enterClass);
-          if (pageEnterCleanupTimer !== null) {
-            clearTimeout(pageEnterCleanupTimer);
-            pageEnterCleanupTimer = null;
-          }
+          mainEl.classList.add(enterClass);
+          const finishEnter = () => {
+            if (token !== navTransitionToken || !mainEl) return;
+            mainEl.classList.remove(enterClass);
+            if (pageEnterCleanupTimer !== null) {
+              clearTimeout(pageEnterCleanupTimer);
+              pageEnterCleanupTimer = null;
+            }
+          };
+          mainEl.addEventListener('animationend', finishEnter, { once: true });
+          pageEnterCleanupTimer = setTimeout(finishEnter, 440);
         };
-        mainEl.addEventListener('animationend', finishEnter, { once: true });
-        pageEnterCleanupTimer = setTimeout(finishEnter, 380);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(startEnter);
+        } else {
+          startEnter();
+        }
       }
     };
 
@@ -872,7 +1204,7 @@ export function renderLandingHub({
     pageExitTimer = setTimeout(() => {
       pageExitTimer = null;
       applyPageSwap(true);
-    }, 130);
+    }, 155);
   }
 
   navLinksEl = el(
@@ -901,12 +1233,12 @@ export function renderLandingHub({
             const isTouchOrMobile = !isDesktopNav() || lastPointerType === 'touch';
             if (isTouchOrMobile) {
               if (openDropdownId === item.id) {
-                navigateLandingPage(item.id);
+                navigateLandingPage(item.defaultPageId || item.id);
               } else {
                 setOpenDropdown(item.id);
               }
             } else {
-              navigateLandingPage(item.id);
+              navigateLandingPage(item.defaultPageId || item.id);
             }
           }
         },
@@ -2205,4 +2537,52 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
     )
   );
 }
+
+function renderDedicatedGuideSection({ id, heading, desc, pillars = [], detailsTitle = '', details = [], actions = [] }) {
+  return el(
+    'section',
+    { id, className: 'landing-section subpage-guide-section', 'aria-label': heading },
+    el(
+      'div',
+      { className: 'section-intro' },
+      el('h2', { className: 'heading-lg subpage-guide-heading' }, heading),
+      el('p', { className: 'section-intro-desc' }, desc)
+    ),
+    pillars.length
+      ? el(
+          'div',
+          { className: 'subpage-guide-grid' },
+          ...pillars.map((pillar) =>
+            el(
+              'article',
+              { className: 'subpage-guide-card' },
+              el(
+                'div',
+                { className: 'subpage-guide-card-head' },
+                el('span', { className: 'subpage-guide-icon', 'aria-hidden': 'true' }, icon(pillar.iconName, 18)),
+                el('h3', { className: 'heading-md' }, pillar.title)
+              ),
+              el('p', {}, pillar.body)
+            )
+          )
+        )
+      : null,
+    details.length
+      ? el(
+          'div',
+          { className: 'subpage-guide-detail-block' },
+          detailsTitle ? el('h3', { className: 'heading-md' }, detailsTitle) : null,
+          el(
+            'ul',
+            { className: 'subpage-guide-list' },
+            ...details.map((line) => el('li', {}, line))
+          )
+        )
+      : null,
+    actions.length
+      ? el('div', { className: 'subpage-guide-actions' }, ...actions)
+      : null
+  );
+}
+
 
