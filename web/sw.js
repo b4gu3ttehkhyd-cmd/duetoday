@@ -1,11 +1,11 @@
-const CACHE_NAME = 'duetoday-shell-v169';
+const CACHE_NAME = 'duetoday-shell-v170';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
   './accessibility.html',
-  './styles.css?v=150',
+  './styles.css?v=151',
   './js/canonical-redirect.js?v=2',
   './js/boot-watchdog.js?v=1',
   './js/app.js?v=181',

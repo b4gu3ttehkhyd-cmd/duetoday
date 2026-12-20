@@ -14037,17 +14037,368 @@ html.route-wiping body {
     display: none !important;
   }
 
+  /* Android-matched workspace gutter & vertical rhythm */
+  .workspace-stack {
+    padding: calc(10px + var(--safe-top)) calc(14px + var(--safe-right)) calc(98px + var(--safe-bottom)) calc(14px + var(--safe-left));
+    gap: 11px;
+  }
+
+  .stack-md {
+    gap: 10px;
+  }
+
+  .stack-sm {
+    gap: 7px;
+  }
+
+  /* Slimmer Android-proportioned cards across all tabs */
+  .workspace-stack .card {
+    padding: 13px 14px;
+    border-radius: 18px;
+  }
+
+  .workspace-stack .card-subtle {
+    padding: 10px 12px;
+    border-radius: 14px;
+  }
+
+  .workspace-stack .pulse-card {
+    padding: 14px 15px;
+    gap: 10px;
+    border-radius: 18px;
+  }
+
+  .workspace-stack .today-weekly-strip {
+    padding: 10px 12px;
+    gap: 7px;
+  }
+
+  .workspace-stack .exam-countdown-grid {
+    gap: 6px;
+  }
+
+  .workspace-stack .exam-countdown-chip {
+    padding: 7px 10px;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+
+  /* Compact Android buttons & chips so nothing overflows or stacks tall */
+  .workspace-stack .btn:not(.btn-xs) {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .workspace-stack .btn-sm {
+    min-height: 33px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .workspace-stack .chip {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .workspace-stack .badge {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+
+  .workspace-stack .row-wrap {
+    gap: 6px;
+  }
+
+  .workspace-stack .row-wrap > .btn {
+    flex: 0 1 auto;
+  }
+
+  /* Prevent Account / Preferences switch-rows from crushing text next to wide buttons */
+  .workspace-stack .switch-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+
+  .workspace-stack .switch-row > .stack-sm,
+  .workspace-stack .switch-row > div:first-child {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .workspace-stack .switch-row > .btn {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  .workspace-stack .account-card-head {
+    gap: 8px;
+  }
+
+  .workspace-stack .account-card-badges {
+    gap: 6px;
+  }
+
+  /* Non-clipping section headers (fixes "See All (2)" clipping on 360px phones) */
+  .workspace-stack .section-header {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .workspace-stack .section-header > .heading-md {
+    font-size: 16px;
+    line-height: 1.25;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workspace-stack .section-header > .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 8px;
+    min-height: 30px;
+    font-size: 12px;
+  }
+
+  .workspace-stack .announcements-collapse-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 2px 4px;
+    margin-left: -4px;
+  }
+
+  .workspace-stack .announcements-collapse-btn .heading-md {
+    font-size: 16px;
+    line-height: 1.25;
+  }
+
+  /* Android 2-column compact grade strip */
+  .workspace-stack .grade-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .workspace-stack .grade-card {
+    padding: 10px 11px;
+    gap: 5px;
+    border-radius: 14px;
+  }
+
+  .workspace-stack .grade-card .heading-sm {
+    font-size: 13px;
+    line-height: 1.24;
+  }
+
+  /* Slimmer Due / Notes / Today / Account item cards (Android AssignmentCard / PersonalNoteCard) */
+  .workspace-stack .item-card {
+    padding: 10px 11px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  .workspace-stack .item-card .accent-bar {
+    width: 3.5px;
+    min-height: 28px;
+  }
+
+  .workspace-stack .item-card .check-btn {
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
+  }
+
+  .workspace-stack .item-card .item-body {
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .workspace-stack .item-card .item-title {
+    font-size: 14px;
+    line-height: 1.26;
+  }
+
+  .workspace-stack .item-card .item-meta {
+    font-size: 11.5px;
+    line-height: 1.28;
+    gap: 3px 6px;
+  }
+
+  .workspace-stack .item-card .card-note-body {
+    font-size: 12px !important;
+    line-height: 1.32;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Reclaim horizontal room on Note cards (compact drag + pin buttons) */
+  .workspace-stack .item-card .icon-btn {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+  }
+
+  .workspace-stack .item-card .note-drag-handle {
+    width: 22px;
+    min-width: 22px;
+    height: 30px;
+    min-height: 30px;
+  }
+
+  /* Compact single-line friendly reminder badge on notes */
+  .workspace-stack .item-card .item-body > .badge {
+    margin-top: 2px !important;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    line-height: 1.22;
+    border-radius: 8px;
+  }
+
+  /* Slimmer announcement cards on Today */
+  .workspace-stack .announcement-card,
+  .workspace-stack .announcement-card-shell {
+    padding: 10px 11px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  .workspace-stack .announcement-card-shell .item-body {
+    gap: 4px;
+  }
+
+  .workspace-stack .announcement-card-open {
+    gap: 3px;
+  }
+
+  .workspace-stack .announcement-card-open .item-title {
+    font-size: 13.5px;
+    line-height: 1.28;
+  }
+
+  .workspace-stack .announcement-snippet {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .workspace-stack .announcement-inline-actions {
+    padding-top: 4px;
+    gap: 5px;
+  }
+
+  .workspace-stack .notes-preview-grid {
+    gap: 8px;
+  }
+
+  /* Compact Android Focus timer hero & duration strip */
+  .workspace-stack .focus-hero-card {
+    padding: 14px 12px;
+    gap: 11px;
+    border-radius: 20px;
+  }
+
+  .workspace-stack .focus-ring-wrap {
+    width: 166px;
+    height: 166px;
+  }
+
+  .workspace-stack .focus-clock {
+    font-size: 36px;
+  }
+
+  .workspace-stack .focus-ends-label {
+    font-size: 12px;
+  }
+
+  .workspace-stack .focus-controls {
+    gap: 10px;
+  }
+
+  .workspace-stack .focus-side-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .workspace-stack .focus-play-btn {
+    min-width: 128px;
+    height: 42px;
+    padding: 0 18px;
+    font-size: 13.5px;
+  }
+
+  .workspace-stack .focus-duration-row {
+    gap: 4px;
+  }
+
+  .workspace-stack .focus-step-btn {
+    min-width: 40px;
+    height: 33px;
+    min-height: 33px;
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+
+  .workspace-stack .focus-preset-group {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+
+  .workspace-stack .focus-preset-group .chip {
+    min-height: 33px;
+    height: 33px;
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+
+  .workspace-stack .focus-chip-text {
+    max-width: 145px;
+  }
+
+  .workspace-stack .focus-goal-set-btn {
+    min-height: 38px;
+    min-width: 58px;
+    padding: 0 12px;
+  }
+
+  .workspace-stack .focus-stats-grid {
+    gap: 7px;
+  }
+
+  .workspace-stack .focus-stat-cell {
+    padding: 9px 8px;
+    border-radius: 13px;
+    gap: 2px;
+  }
+
+  .workspace-stack .focus-stat-value {
+    font-size: 18px;
+  }
+
+  .workspace-stack .focus-stat-label {
+    font-size: 11px;
+  }
+
   .page-header-row {
     flex-direction: column;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
   }
 
   .page-header-actions {
     width: 100%;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
 
   .page-header-actions .btn {
@@ -14061,25 +14412,26 @@ html.route-wiping body {
   }
 
   .sync-status-pill {
-    border-radius: 14px;
-    padding: 8px 12px;
-    line-height: 1.35;
+    border-radius: 12px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    line-height: 1.3;
     align-items: flex-start;
   }
 
   .class-card-row {
     display: grid;
-    grid-template-columns: 4px minmax(0, 1fr) auto;
-    column-gap: 10px;
+    grid-template-columns: 3.5px minmax(0, 1fr) auto;
+    column-gap: 9px;
     row-gap: 0;
-    padding: 9px 11px;
+    padding: 8px 10px;
     align-items: center;
   }
 
   .class-card-row > .accent-bar {
     grid-column: 1;
     grid-row: 1;
-    min-height: 34px;
+    min-height: 30px;
     align-self: stretch;
   }
 
@@ -14146,15 +14498,21 @@ html.route-wiping body {
     grid-row: 1;
     justify-self: end;
     align-self: center;
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
     justify-content: center;
     border-radius: 999px;
   }
 
   .class-card-edit-label {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .workspace-stack .announcements-collapse-label {
     display: none;
   }
 }
