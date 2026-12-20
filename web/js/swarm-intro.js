@@ -178,11 +178,89 @@ function collectBrowserReloadSignals() {
 /**
  * Mark the landing swarm intro as suppressed for the rest of this page load
  * (e.g., when returning from the workspace/demo or navigating between internal pages)
- * so entering a page never auto-scrolls through the page.
+ * so initial-load auto-intro does not double-fire on top of a page switch swarm.
  */
 export function suppressSwarmIntroForCurrentLoad() {
   hasPlayedThisPageLoad = true;
 }
+
+/**
+ * Play the short, in-place Swarm Rebuild animation for any internal page switch
+ * or Rebuild action (zero auto-scrolling, respects prefers-reduced-motion, and
+ * interrupts cleanly on rapid clicks).
+ */
+export function playPageSwarmTransition(
+  targetRoot,
+  applyChangeFn,
+  { mode = 'short', durationMs = 1400, onComplete = null } = {}
+) {
+  if (typeof applyChangeFn !== 'function') return null;
+
+  // Cancel any in-flight swarm overlay cleanly before mutating the live DOM
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = null;
+  }
+
+  hasPlayedThisPageLoad = true;
+
+  if (prefersReducedMotionNow() || typeof window === 'undefined' || typeof document === 'undefined') {
+    applyChangeFn();
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
+    return null;
+  }
+
+  const rootEl =
+    targetRoot ||
+    document.getElementById('app-root') ||
+    document.body;
+
+  applyChangeFn();
+
+  if (!rootEl) {
+    if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
+    return null;
+  }
+
+  return startLandingSwarmIntro(rootEl, {
+    durationMs,
+    forceReplay: true,
+    forceMode: mode === 'full' ? 'full' : 'short',
+    ignoreAutostart: true,
+    onComplete
+  });
+}
+
+let rebuildTriggerInstalled = false;
+
+function installRebuildClickTrigger() {
+  if (rebuildTriggerInstalled || typeof document === 'undefined') return;
+  rebuildTriggerInstalled = true;
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const ctrl = target.closest('button, a, [role="button"], [data-swarm-rebuild]');
+      if (!ctrl || ctrl.closest('.swarm-intro-overlay')) return;
+
+      const explicitAttr = ctrl.hasAttribute('data-swarm-rebuild');
+      const label = String(ctrl.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!explicitAttr && label !== 'rebuild') return;
+
+      const rootEl = document.getElementById('app-root') || document.body;
+      if (!rootEl) return;
+      window.setTimeout(() => {
+        playPageSwarmTransition(rootEl, () => {}, { mode: 'short', durationMs: 1400 });
+      }, 0);
+    },
+    { passive: true }
+  );
+}
+
+installRebuildClickTrigger();
 
 function isDarkModeActive() {
   if (typeof document === 'undefined' || typeof window === 'undefined') return true;
@@ -261,7 +339,7 @@ function buildSanitizedPageClone(targetRoot) {
     cloneHost.appendChild(clonedTree.firstChild);
   }
 
-  cloneHost.querySelectorAll('.landing-nav-panel, .mobile-sticky-cta, .skip-link, script, noscript').forEach((n) => {
+  cloneHost.querySelectorAll('.landing-nav-panel, .mobile-sticky-cta, .skip-link, .note-detail-overlay, script, noscript').forEach((n) => {
     n.remove();
   });
 
@@ -273,7 +351,7 @@ function buildSanitizedPageClone(targetRoot) {
     if (n.classList?.contains('sr-pending')) {
       n.classList.remove('sr-pending');
     }
-    if (n.classList?.contains('scroll-reveal')) {
+    if (n.classList?.contains('scroll-reveal') || n.classList?.contains('anim-stagger')) {
       n.style.opacity = '';
       n.style.transform = '';
     }
@@ -357,6 +435,8 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
 
   const boxSelectors = [
     { sel: '.landing-topbar', prio: 100 },
+    { sel: '.landing-subpage-bar', prio: 98 },
+    { sel: '.landing-subpage-back-btn', prio: 93 },
     { sel: '.info-callout', prio: 96 },
     { sel: '.hero-card', prio: 100 },
     { sel: '.hero-preview-window', prio: 95 },
@@ -375,11 +455,32 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     { sel: '.canvas-step-row', prio: 94 },
     { sel: '.trust-banner', prio: 95 },
     { sel: '.platform-card', prio: 96 },
+    { sel: '.subpage-guide-card', prio: 96 },
+    { sel: '.subpage-guide-detail-block', prio: 95 },
+    { sel: '.subpage-guide-actions .btn', prio: 89 },
+    { sel: '.landing-legal-page', prio: 98 },
     { sel: '.proof-col', prio: 95 },
     { sel: '.feedback-placeholder-box', prio: 88 },
     { sel: '.faq-item', prio: 93 },
     { sel: '.closing-cta-card', prio: 98 },
-    { sel: '.site-footer', prio: 96 }
+    { sel: '.site-footer', prio: 96 },
+    // Workspace & Interactive Demo views
+    { sel: '.desktop-rail', prio: 99 },
+    { sel: '.rail-user-card', prio: 90 },
+    { sel: '.demo-context-ribbon', prio: 98 },
+    { sel: '.pulse-card', prio: 99 },
+    { sel: '.today-weekly-strip', prio: 95 },
+    { sel: '.grade-card', prio: 91 },
+    { sel: '.day-strip', prio: 95 },
+    { sel: '.stale-sync-banner', prio: 94 },
+    { sel: '.due-hidden-banner', prio: 91 },
+    { sel: '.item-card', prio: 93 },
+    { sel: '.announcement-card-open', prio: 90 },
+    { sel: '.card', prio: 96 },
+    { sel: '.card-subtle', prio: 92 },
+    { sel: '.seg-control', prio: 90 },
+    { sel: '.mobile-bottom-nav', prio: 94 },
+    { sel: '.btn-primary', prio: 88 }
   ];
 
   const seenNodes = new Set();
@@ -404,7 +505,9 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     item.depth = computeBoxDepth(item.domNode, boxNodeSet);
   }
 
-  const mediaNodes = cloneHost.querySelectorAll('img, picture, .brand-icon, .platform-icon-box, .hero-mini-bar');
+  const mediaNodes = cloneHost.querySelectorAll(
+    'img, picture, .brand-icon, .platform-icon-box, .hero-mini-bar, .subpage-guide-icon, .rail-user-avatar, .pulse-progress-track, .focus-ring-wrap'
+  );
   for (let i = 0; i < mediaNodes.length; i += 1) {
     const node = mediaNodes[i];
     if (seenNodes.has(node)) continue;
@@ -421,7 +524,7 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
   const textSelectors = [
     { sel: 'h1, .hero-headline', prio: 100 },
     { sel: '.hero-subtitle', prio: 96 },
-    { sel: 'h2, .heading-lg', prio: 97 },
+    { sel: 'h2, .heading-lg, .subpage-guide-heading', prio: 97 },
     { sel: '.section-intro-desc', prio: 92 },
     { sel: '.brand-name', prio: 93 },
     { sel: 'h3, .heading-md', prio: 93 },
@@ -433,7 +536,11 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     { sel: '.faq-summary > span:first-child', prio: 89 },
     { sel: '.canvas-path-chip', prio: 86 },
     { sel: '.hero-eligibility-note', prio: 80 },
-    { sel: '.feature-card p, .workflow-step p, .canvas-step-body p, .faq-answer', prio: 78 }
+    { sel: '.pulse-greeting, .pulse-subtitle, .pulse-metric-value', prio: 94 },
+    { sel: '.section-header h2, .item-title, .rail-user-name', prio: 91 },
+    { sel: '.rail-btn-label', prio: 84 },
+    { sel: '.subpage-guide-card p, .subpage-guide-list li, .landing-legal-page p', prio: 82 },
+    { sel: '.feature-card p, .workflow-step p, .canvas-step-body p, .faq-answer, .card > p, .card-subtle p', prio: 78 }
   ];
 
   for (const { sel, prio } of textSelectors) {
@@ -479,7 +586,7 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
 
   const fallbackNodes = [];
   const blockCandidates = cloneHost.querySelectorAll(
-    '.landing-topbar, .info-callout, .hero-card, .hero-install-row, .hero-eligibility-note, .hero-trust-strip, .section-intro, .section-intro-desc, .section-eyebrow, .feature-card, .showcase-card, .workflow-step, .canvas-step-row, .trust-banner, .platform-card, .proof-col, .faq-item, .closing-cta-card, .site-footer'
+    '.landing-topbar, .landing-subpage-bar, .info-callout, .hero-card, .hero-install-row, .hero-eligibility-note, .hero-trust-strip, .section-intro, .section-intro-desc, .section-eyebrow, .feature-card, .showcase-card, .workflow-step, .canvas-step-row, .trust-banner, .platform-card, .subpage-guide-card, .subpage-guide-detail-block, .subpage-guide-actions, .landing-legal-page, .proof-col, .faq-item, .closing-cta-card, .site-footer, .desktop-rail, .demo-context-ribbon, .pulse-card, .today-weekly-strip, .section-header, .grade-strip, .day-strip, .item-card, .card, .card-subtle, .mobile-bottom-nav'
   );
   const shortOriginY = Math.max(0, Math.round(viewportTop || 0));
   for (let i = 0; i < blockCandidates.length; i += 1) {
@@ -578,6 +685,8 @@ export function startLandingSwarmIntro(
   {
     durationMs = null,
     forceReplay = false,
+    forceMode = null,
+    ignoreAutostart = false,
     onComplete = null
   } = {}
 ) {
@@ -592,12 +701,14 @@ export function startLandingSwarmIntro(
 
   const reducedMotion = prefersReducedMotionNow();
   const search = window.location?.search || '';
-  const reloadSignals = collectBrowserReloadSignals();
+  const reloadSignals = forceMode ? {} : collectBrowserReloadSignals();
   const introMode = resolveSwarmIntroMode({
     reducedMotion,
     alreadyPlayedThisLoad: hasPlayedThisPageLoad,
     search,
     forceReplay,
+    forceMode,
+    ignoreAutostart,
     ...reloadSignals
   });
 
@@ -608,10 +719,10 @@ export function startLandingSwarmIntro(
 
   safeSessionSet(SWARM_SESSION_KEY, '1');
 
-  // Keep normal reload strictly in place (zero scrolling); only align hard reload if scrolled
+  // Keep short mode strictly in place (zero scrolling); never auto-scroll after either mode
   const startScrollY =
     introMode === 'short' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
-  if (introMode === 'full' && (window.scrollY || 0) !== 0) {
+  if (introMode === 'full' && !forceMode && (window.scrollY || 0) !== 0) {
     try {
       window.scrollTo({ top: 0, behavior: 'auto' });
     } catch {
@@ -659,9 +770,6 @@ export function startLandingSwarmIntro(
 
   const world = document.createElement('div');
   world.className = 'swarm-camera-world';
-  if (startScrollY > 0) {
-    world.style.transform = `translate3d(0, ${(-startScrollY).toFixed(1)}px, 0)`;
-  }
   stage.appendChild(world);
 
   const cloneHost = buildSanitizedPageClone(targetRoot);
@@ -676,9 +784,17 @@ export function startLandingSwarmIntro(
   targetRoot.classList.add('swarm-underlay-hidden');
   document.body.appendChild(overlay);
 
+  const rawCloneHeight = Math.max(vh, Math.round(cloneHost.scrollHeight || vh));
+  const effectiveScrollY =
+    introMode === 'short' ? Math.min(startScrollY, Math.max(0, rawCloneHeight - vh)) : 0;
+  if (effectiveScrollY > 0) {
+    world.style.transform = `translate3d(0, ${(-effectiveScrollY).toFixed(1)}px, 0)`;
+  }
+  overlay.setAttribute('data-swarm-scroll-y', String(effectiveScrollY));
+
   const { targets, documentHeight, fallbackNodes } = walkClonedPageTargets(cloneHost, world, {
     mode: introMode,
-    viewportTop: startScrollY
+    viewportTop: effectiveScrollY
   });
   if (!targets.length) {
     document.body.style.overflow = prevBodyOverflow;
@@ -697,7 +813,7 @@ export function startLandingSwarmIntro(
     documentHeight,
     totalDurationMs: durationMs,
     mode: introMode,
-    viewportTop: startScrollY
+    viewportTop: effectiveScrollY
   });
 
   world.style.height = `${plan.documentHeight}px`;
@@ -965,7 +1081,7 @@ export function startLandingSwarmIntro(
     const dtSec = Math.max(0.001, (deltaMs || 16) / 1000);
 
     const camera = evaluateScrollCamera(plan.scrollTimeline, elapsedMs);
-    const renderCameraY = plan.mode === 'short' ? startScrollY : camera.y;
+    const renderCameraY = plan.mode === 'short' ? effectiveScrollY : camera.y;
     world.style.transform = `translate3d(0, ${(-renderCameraY).toFixed(1)}px, 0)`;
     overlay.setAttribute('data-swarm-phase', camera.phase);
     overlay.setAttribute('data-swarm-scroll-y', String(Math.round(renderCameraY)));

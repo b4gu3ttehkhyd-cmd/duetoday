@@ -210,6 +210,8 @@ export function resolveSwarmIntroMode({
   alreadyPlayedThisLoad = false,
   search = '',
   forceReplay = false,
+  forceMode = null,
+  ignoreAutostart = false,
   navType = 'navigate',
   hadHardReloadShortcut = false,
   hadSwControllerPreviously = false,
@@ -223,8 +225,12 @@ export function resolveSwarmIntroMode({
   if (reducedMotion) return 'none';
 
   const params = new URLSearchParams(String(search || '').replace(/^\?/, ''));
-  if (!forceReplay && (params.get('autostart') === '1' || params.get('skipIntro') === '1')) {
+  if (!forceReplay && !ignoreAutostart && (params.get('autostart') === '1' || params.get('skipIntro') === '1')) {
     return 'none';
+  }
+
+  if (forceMode === 'short' || forceMode === 'full') {
+    return forceMode;
   }
 
   const introParam = (params.get('intro') || '').trim().toLowerCase();

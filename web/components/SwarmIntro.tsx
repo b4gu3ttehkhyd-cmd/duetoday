@@ -13,6 +13,8 @@ export interface SwarmIntroProps {
   storageKey?: string;
   /** Force playback even if already played */
   forceReplay?: boolean;
+  /** Playback mode: 'auto' uses hard-reload=full / normal-reload=short; 'short' or 'full' forces that mode */
+  mode?: 'auto' | 'short' | 'full';
   /** Optional callback invoked once the real page is revealed and interactive */
   onComplete?: (info: { skipped: boolean }) => void;
 }
@@ -770,6 +772,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
   replayOnReload = true,
   storageKey = 'duetoday_swarm_intro_seen_v1',
   forceReplay = false,
+  mode = 'auto',
   onComplete
 }) => {
   const [phase, setPhase] = useState<'idle' | 'mounting' | 'playing' | 'fading' | 'done'>('idle');
@@ -847,7 +850,8 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
       return;
     }
 
-    const resolvedMode = detectReloadIntroMode(storageKey, forceReplay);
+    const resolvedMode =
+      mode === 'short' || mode === 'full' ? mode : detectReloadIntroMode(storageKey, forceReplay);
     if (resolvedMode === 'none') {
       setPhase('done');
       onComplete?.({ skipped: true });
@@ -867,7 +871,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
 
     const initialScrollY = resolvedMode === 'short' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
     startScrollYRef.current = initialScrollY;
-    if (resolvedMode === 'full' && (window.scrollY || 0) !== 0) {
+    if (resolvedMode === 'full' && mode === 'auto' && (window.scrollY || 0) !== 0) {
       window.scrollTo(0, 0);
     }
     prevOverflowRef.current = document.body.style.overflow;
@@ -888,7 +892,7 @@ export const SwarmIntro: React.FC<SwarmIntroProps> = ({
     return () => {
       restorePage();
     };
-  }, [targetSelector, replayOnReload, storageKey, forceReplay]);
+  }, [targetSelector, replayOnReload, storageKey, forceReplay, mode]);
 
   useEffect(() => {
     if (phase !== 'mounting' || !worldRef.current || !cloneMountRef.current || !targetRootRef.current) return;

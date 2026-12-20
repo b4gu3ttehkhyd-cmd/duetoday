@@ -15,6 +15,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
+import { playPageSwarmTransition } from './swarm-intro.js?v=1';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.
@@ -406,12 +407,15 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   function selectTab(nextTabId) {
     if (!DEMO_TABS.some((t) => t.id === nextTabId)) return;
     if (demo.tab === nextTabId) return;
-    const prevIdx = DEMO_TABS.findIndex((t) => t.id === demo.tab);
-    const nextIdx = DEMO_TABS.findIndex((t) => t.id === nextTabId);
-    navAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
-    demo.tab = nextTabId;
-    render({ resetScroll: true });
-    navAnim = '';
+    playPageSwarmTransition(
+      root.parentElement || root,
+      () => {
+        navAnim = '';
+        demo.tab = nextTabId;
+        render({ resetScroll: false });
+      },
+      { mode: 'short', durationMs: 1250 }
+    );
   }
 
   function startFocusTick() {
@@ -1832,10 +1836,16 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
                 onClick: () => {
-                  clearFocusTimer();
-                  demo = createInitialDemoState();
-                  demo.tab = 'today';
-                  render({ resetScroll: true });
+                  playPageSwarmTransition(
+                    root.parentElement || root,
+                    () => {
+                      clearFocusTimer();
+                      demo = createInitialDemoState();
+                      demo.tab = 'today';
+                      render({ resetScroll: false });
+                    },
+                    { mode: 'short', durationMs: 1400 }
+                  );
                 }
               },
               icon('refresh', 15),

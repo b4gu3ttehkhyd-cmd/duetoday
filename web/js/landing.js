@@ -7,7 +7,7 @@ import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
-import { runPageMorphTransition } from './motion-effects.js?v=1';
+import { playPageSwarmTransition } from './swarm-intro.js?v=1';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;
@@ -1167,13 +1167,13 @@ export function renderLandingHub({
       clearPageTransitionClasses();
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }
       mainEl.focus({ preventScroll: true });
     };
 
-    runPageMorphTransition(triggerElOrEvent, applyPageSwap, { preferBrandIcon });
+    playPageSwarmTransition(shellEl?.parentElement || shellEl, applyPageSwap, {
+      mode: 'short',
+      durationMs: 1400
+    });
   }
 
   navLinksEl = el(
@@ -1346,9 +1346,18 @@ export function renderLandingHub({
             href: '#top',
             className: 'brand-lockup brand-link',
             onClick: (e) => {
+              e.preventDefault();
               if (activeLandingPage) {
-                e.preventDefault();
                 navigateLandingPage(null, e, { preferBrandIcon: true });
+              } else {
+                playPageSwarmTransition(
+                  shellEl?.parentElement || shellEl,
+                  () => {
+                    setOpenDropdown(null);
+                    setMobileMenuOpen(false);
+                  },
+                  { mode: 'short', durationMs: 1350 }
+                );
               }
             }
           },

@@ -11,8 +11,6 @@ import {
   createWordmarkLettersNode,
   installTriggerOriginTracker,
   markCheckCompletedNow,
-  runPageMorphTransition,
-  runReturnToMainTransition,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   wrapCardWithSwipeActions
@@ -99,7 +97,11 @@ import {
   withFirestoreTimeout
 } from './firebase.js?v=95';
 import { renderLandingHub } from './landing.js?v=100';
-import { startLandingSwarmIntro, suppressSwarmIntroForCurrentLoad } from './swarm-intro.js?v=1';
+import {
+  playPageSwarmTransition,
+  startLandingSwarmIntro,
+  suppressSwarmIntroForCurrentLoad
+} from './swarm-intro.js?v=1';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -394,6 +396,8 @@ let pendingItemDetailPostAnimTimer = null;
 let lastItemDetailOpenedAtMs = 0;
 let lastProgressPct = null;
 let landingAnimDone = false;
+let initialSwarmHandled = false;
+let lastRenderedTab = null;
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
@@ -1163,19 +1167,26 @@ function navigateToTab(tabId) {
   }
   const wasNoteDetail = Boolean(state.detailNoteDocId);
   const wasItemDetail = Boolean(state.detailItemKey);
-  const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
-  const nextIdx = TABS.findIndex((t) => t.id === tabId);
-  state.detailNoteDocId = null;
-  clearDetailItemState();
-  if (wasNoteDetail || wasItemDetail) {
-    pendingNavAnim = 'tab-fade';
-  } else if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
-    pendingNavAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
-  } else {
+  const isSameView = tabId === state.activeTab && !wasNoteDetail && !wasItemDetail;
+
+  const applyTabSwap = () => {
+    initialSwarmHandled = true;
+    state.detailNoteDocId = null;
+    clearDetailItemState();
     pendingNavAnim = null;
+    state.activeTab = tabId;
+    render();
+  };
+
+  if (isSameView) {
+    applyTabSwap();
+    return;
   }
-  state.activeTab = tabId;
-  render();
+
+  playPageSwarmTransition(appRoot, applyTabSwap, {
+    mode: 'short',
+    durationMs: 1250
+  });
 }
 
 function selectClassDay(dayIso) {
@@ -2645,30 +2656,32 @@ function openAdminPresenceModal() {
   refreshAdminPanel({ silent: false });
 }
 
-function handleReturnToMainWebsite(event) {
+function handleReturnToMainWebsite() {
+  initialSwarmHandled = true;
   suppressSwarmIntroForCurrentLoad();
-  runReturnToMainTransition(event, () => {
-    if (pendingNoteDetailCloseTimer) {
-      clearTimeout(pendingNoteDetailCloseTimer);
-      pendingNoteDetailCloseTimer = null;
-    }
-    if (pendingItemDetailCloseTimer) {
-      clearTimeout(pendingItemDetailCloseTimer);
-      pendingItemDetailCloseTimer = null;
-    }
-    if (state.isLocalWorkspace) {
-      syncLocalWorkspaceSnapshot();
-      setLocalWorkspaceSessionActive(false);
-    }
-    landingAnimDone = false;
-    state.detailNoteDocId = null;
-    clearDetailItemState();
-    state.showLanding = true;
-    render();
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
-  });
+  playPageSwarmTransition(
+    appRoot,
+    () => {
+      if (pendingNoteDetailCloseTimer) {
+        clearTimeout(pendingNoteDetailCloseTimer);
+        pendingNoteDetailCloseTimer = null;
+      }
+      if (pendingItemDetailCloseTimer) {
+        clearTimeout(pendingItemDetailCloseTimer);
+        pendingItemDetailCloseTimer = null;
+      }
+      if (state.isLocalWorkspace) {
+        syncLocalWorkspaceSnapshot();
+        setLocalWorkspaceSessionActive(false);
+      }
+      landingAnimDone = false;
+      state.detailNoteDocId = null;
+      clearDetailItemState();
+      state.showLanding = true;
+      render();
+    },
+    { mode: 'short', durationMs: 1400 }
+  );
 }
 
 async function setAnnouncementReadState(announcement, nextRead) {
@@ -3100,16 +3113,18 @@ function render() {
       renderInteractiveDemoShell({
         theme: state.theme,
         onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
-        onExitDemo: (event) => {
+        onExitDemo: () => {
+          initialSwarmHandled = true;
           suppressSwarmIntroForCurrentLoad();
-          runReturnToMainTransition(event, () => {
-            landingAnimDone = false;
-            state.demoMode = false;
-            render();
-            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY !== 0) {
-              window.scrollTo({ top: 0, behavior: 'auto' });
-            }
-          });
+          playPageSwarmTransition(
+            appRoot,
+            () => {
+              landingAnimDone = false;
+              state.demoMode = false;
+              render();
+            },
+            { mode: 'short', durationMs: 1400 }
+          );
         },
         onCreateAccount: () => {
           state.demoMode = false;
@@ -3119,6 +3134,10 @@ function render() {
         }
       })
     );
+    if (!initialSwarmHandled) {
+      initialSwarmHandled = true;
+      startLandingSwarmIntro(appRoot);
+    }
     notifyLiquidGlassLayout(state.theme);
     return;
   }
@@ -3148,11 +3167,16 @@ function render() {
           state.authError = null;
           openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
         },
-        onOpenDemo: (event) => {
+        onOpenDemo: () => {
+          initialSwarmHandled = true;
           suppressSwarmIntroForCurrentLoad();
-          runPageMorphTransition(event, () => {
-            enterLocalWorkspace();
-          });
+          playPageSwarmTransition(
+            appRoot,
+            () => {
+              enterLocalWorkspace();
+            },
+            { mode: 'short', durationMs: 1400 }
+          );
         },
         onCancelSignIn: cancelSignIn,
         onRetrySignIn: handleSignIn,
@@ -3160,13 +3184,18 @@ function render() {
           state.authError = null;
           openModal({ type: 'emailAuth', initialMode: 'signin', intent: 'signin' });
         },
-        onOpenWorkspace: (event) => {
+        onOpenWorkspace: () => {
+          initialSwarmHandled = true;
           suppressSwarmIntroForCurrentLoad();
-          runPageMorphTransition(event, () => {
-            pendingNavAnim = null;
-            state.showLanding = false;
-            render();
-          });
+          playPageSwarmTransition(
+            appRoot,
+            () => {
+              pendingNavAnim = null;
+              state.showLanding = false;
+              render();
+            },
+            { mode: 'short', durationMs: 1400 }
+          );
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
@@ -3175,7 +3204,8 @@ function render() {
         onOpenAccessibility: openAccessibilityModalWithLinks
       })
     );
-    if (animateEnter) {
+    if (!initialSwarmHandled) {
+      initialSwarmHandled = true;
       startLandingSwarmIntro(appRoot);
     }
     observeScrollReveals(appRoot, {
@@ -3188,7 +3218,12 @@ function render() {
     return;
   }
 
-  const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
+  const switchedTab =
+    navAnim === 'tab-next' ||
+    navAnim === 'tab-prev' ||
+    navAnim === 'tab-fade' ||
+    (lastRenderedTab !== null && lastRenderedTab !== state.activeTab);
+  lastRenderedTab = state.activeTab;
 
   if (activeRubberBandDetach) {
     activeRubberBandDetach();
@@ -3239,6 +3274,10 @@ function render() {
         // Ignore unsupported selection APIs
       }
     }
+  }
+  if (!initialSwarmHandled) {
+    initialSwarmHandled = true;
+    startLandingSwarmIntro(appRoot);
   }
   notifyLiquidGlassLayout(state.theme);
 }
@@ -6126,7 +6165,14 @@ function renderDataAndPrivacyAccountCard() {
               type: 'button',
               className: 'btn btn-outline btn-sm',
               onClick: () => {
-                enterLocalWorkspace({ resetSample: true });
+                initialSwarmHandled = true;
+                playPageSwarmTransition(
+                  appRoot,
+                  () => {
+                    enterLocalWorkspace({ resetSample: true });
+                  },
+                  { mode: 'short', durationMs: 1400 }
+                );
                 showToast('Sample semester workspace restored');
               }
             },
@@ -6141,7 +6187,14 @@ function renderDataAndPrivacyAccountCard() {
               type: 'button',
               className: 'btn btn-outline btn-sm',
               onClick: () => {
-                enterLocalWorkspace({ resetEmpty: true });
+                initialSwarmHandled = true;
+                playPageSwarmTransition(
+                  appRoot,
+                  () => {
+                    enterLocalWorkspace({ resetEmpty: true });
+                  },
+                  { mode: 'short', durationMs: 1400 }
+                );
                 showToast('Started with an empty local workspace');
               }
             },
@@ -6714,12 +6767,17 @@ function renderModal() {
         },
         onGoogleFallback: handleSignIn,
         onCancelGoogle: cancelSignIn,
-        onOpenDemo: (event) => {
+        onOpenDemo: () => {
+          initialSwarmHandled = true;
           suppressSwarmIntroForCurrentLoad();
-          runPageMorphTransition(event, () => {
-            closeModal();
-            enterLocalWorkspace();
-          });
+          playPageSwarmTransition(
+            appRoot,
+            () => {
+              closeModal();
+              enterLocalWorkspace();
+            },
+            { mode: 'short', durationMs: 1400 }
+          );
         },
         onOpenPrivacy: openPrivacyModal,
         onOpenTerms: openTermsModal
