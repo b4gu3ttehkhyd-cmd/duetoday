@@ -1151,7 +1151,7 @@ function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } =
             'a',
             {
               href: './terms.html',
-              className: 'btn btn-outline btn-sm',
+              className: 'btn btn-sm trust-privacy-btn',
               onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
             },
             'Terms of Use'
@@ -1160,7 +1160,7 @@ function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } =
             'a',
             {
               href: './accessibility.html',
-              className: 'btn btn-outline btn-sm',
+              className: 'btn btn-sm trust-privacy-btn',
               onClick: (e) => handleAccessibilityLinkClick(e, onOpenAccessibility)
             },
             'Accessibility'
