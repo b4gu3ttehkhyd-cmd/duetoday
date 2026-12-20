@@ -4736,7 +4736,8 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     },
     icon('arrowRight', 14)
   );
-  dueCourseWrapHost = el('div', { className: 'chip-scroll-wrap' }, dueCourseHost, courseScrollHintBtn);
+  const dueCourseClipBox = el('div', { className: 'chip-scroll-clip' }, dueCourseHost);
+  dueCourseWrapHost = el('div', { className: 'chip-scroll-wrap' }, dueCourseClipBox, courseScrollHintBtn);
   const updateCourseScrollHints = () => {
     if (!dueCourseHost || !dueCourseWrapHost) return;
     const maxScroll = Math.max(0, dueCourseHost.scrollWidth - dueCourseHost.clientWidth);
@@ -4817,7 +4818,10 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       : null,
     markScrollReveal(searchInput, 'due:search'),
     markScrollReveal(filterChips, 'due:filters'),
-    markScrollReveal(dueAttentionHost, 'due:attention'),
+    markScrollReveal(
+      el('div', { className: 'chip-scroll-wrap' }, el('div', { className: 'chip-scroll-clip' }, dueAttentionHost)),
+      'due:attention'
+    ),
     markScrollReveal(dueCourseWrapHost, 'due:courses'),
     dueHiddenBannerHost,
     dueResultsHost

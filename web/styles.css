@@ -2017,6 +2017,7 @@ a:hover {
 .workspace-stack {
   width: 100%;
   max-width: 880px;
+  min-width: 0;
   margin: 0 auto;
   padding: calc(14px + var(--safe-top)) calc(16px + var(--safe-right)) calc(104px + var(--safe-bottom)) calc(16px + var(--safe-left));
   display: flex;
@@ -2026,6 +2027,8 @@ a:hover {
 
 .workspace-stack > * {
   flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .mobile-bottom-nav {
@@ -2591,12 +2594,16 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .stack-md {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .row-between {
@@ -2671,6 +2678,7 @@ a:hover {
 }
 
 .chip-scroll {
+  position: relative;
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -2682,6 +2690,7 @@ a:hover {
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+  contain: layout inline-size;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   cursor: grab;
@@ -2727,6 +2736,8 @@ a:hover {
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
+  overscroll-behavior-x: contain;
+  contain: layout inline-size;
 }
 
 .card > .chip-scroll,
@@ -11458,6 +11469,8 @@ body::-webkit-scrollbar,
   display: flex;
   flex-direction: column;
   gap: 18px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .chip-row {
@@ -12176,8 +12189,9 @@ body:not(.no-webgl) #app-root .switch.on {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  overflow-x: clip;
+  overflow: hidden;
   overscroll-behavior-x: contain;
+  contain: layout inline-size;
 }
 
 .chip-scroll-wrap::before,
@@ -12217,7 +12231,12 @@ body:not(.no-webgl) #app-root .switch.on {
 }
 
 .chip-scroll-wrap.in-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
+  overscroll-behavior-x: contain;
+  contain: layout inline-size;
   border-radius: 0;
 }
 

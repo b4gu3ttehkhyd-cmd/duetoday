@@ -793,6 +793,7 @@ function initHorizontalPointerDragAndTouchRubberBand() {
       startY: e.clientY,
       dragAnchorX: e.clientX,
       startScrollLeft: container.scrollLeft,
+      baseMaxScroll: Math.max(0, container.scrollWidth - container.clientWidth),
       lastX: e.clientX,
       lastTs: performance.now(),
       vx: 0,
@@ -839,7 +840,10 @@ function initHorizontalPointerDragAndTouchRubberBand() {
       activeDrag.lastX = e.clientX;
       activeDrag.lastTs = now;
 
-      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      if (rb.offset === 0) {
+        activeDrag.baseMaxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      }
+      const maxScroll = activeDrag.baseMaxScroll;
       const desired = activeDrag.startScrollLeft - (e.clientX - activeDrag.dragAnchorX);
 
       if (desired < 0) {
@@ -941,6 +945,7 @@ function initHorizontalPointerDragAndTouchRubberBand() {
         startY: touch.clientY,
         lastX: touch.clientX,
         lastTs: performance.now(),
+        baseMaxScroll: Math.max(0, container.scrollWidth - container.clientWidth),
         pulling: Math.abs(rb.offset) > 0.5,
         rawPull:
           Math.abs(rb.offset) > 0.5
@@ -974,7 +979,10 @@ function initHorizontalPointerDragAndTouchRubberBand() {
         return;
       }
 
-      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      if (!activeTouch.pulling && rb.offset === 0) {
+        activeTouch.baseMaxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      }
+      const maxScroll = activeTouch.baseMaxScroll;
       const atLeft = container.scrollLeft <= 1;
       const atRight = container.scrollLeft >= maxScroll - 1;
       const pullingLeftEdge = atLeft && dx > 0;
@@ -1063,6 +1071,15 @@ export function initGlobalHoverWheelScrolling() {
         }
         if (isHorizontalScrollableElement(node)) {
           if (handleHorizontalScrollContainerWheel(node, e, isTrackpad)) return;
+        } else if (
+          node.matches('.chip-scroll, .theme-preset-strip') &&
+          normalizeWheelDelta(e, 'x') !== 0
+        ) {
+          // Trap horizontal wheel/trackpad overscroll even when a pill row fits without overflowing;
+          // vertical wheel still passes through freely so page scrolling is never blocked.
+          e.preventDefault();
+          e.stopPropagation();
+          return;
         }
         node = node.parentElement;
       }

@@ -1408,7 +1408,9 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       )
     );
 
-    container.appendChild(markScrollReveal(el('div', { className: 'stack-sm' }, searchInput, statusTabs, courseChips), 'demo:due:controls'));
+    const courseChipsWrap = el('div', { className: 'chip-scroll-wrap' }, el('div', { className: 'chip-scroll-clip' }, courseChips));
+
+    container.appendChild(markScrollReveal(el('div', { className: 'stack-sm' }, searchInput, statusTabs, courseChipsWrap), 'demo:due:controls'));
 
     if (filtered.length) {
       container.appendChild(
