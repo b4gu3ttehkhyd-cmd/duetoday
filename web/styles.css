@@ -749,6 +749,21 @@ a:hover {
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--glass-border);
   padding: calc(10px + var(--safe-top)) calc(20px + var(--safe-right)) 10px calc(20px + var(--safe-left));
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  will-change: transform;
+}
+
+.landing-topbar.is-scroll-hidden {
+  transform: translate3d(0, calc(-100% - 12px), 0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-topbar {
+    transition: none;
+  }
 }
 
 .landing-nav {
@@ -14096,15 +14111,38 @@ html.route-wiping body {
 .swarm-page-clone *,
 .swarm-page-clone *::before,
 .swarm-page-clone *::after {
-  animation-play-state: paused !important;
+  animation: none !important;
   transition: none !important;
 }
 
 .swarm-page-clone .landing-topbar,
 .swarm-page-clone .faq-intro,
-.swarm-page-clone .canvas-setup-intro {
+.swarm-page-clone .canvas-setup-intro,
+.swarm-page-clone .workspace-shell {
   position: relative !important;
   top: auto !important;
+}
+
+.swarm-page-clone .landing-topbar.is-scroll-hidden {
+  transform: none !important;
+  opacity: 1 !important;
+}
+
+.swarm-intro-overlay.is-mode-full .swarm-page-clone .workspace-shell {
+  height: auto !important;
+  min-height: 100dvh !important;
+  overflow: visible !important;
+}
+
+.swarm-intro-overlay.is-mode-full .swarm-page-clone .workspace-main {
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.swarm-intro-overlay.is-mode-full .swarm-page-clone .desktop-rail {
+  height: auto !important;
+  align-self: stretch !important;
+  overflow: visible !important;
 }
 
 .swarm-page-clone .faq-split .section-intro {
@@ -14112,7 +14150,9 @@ html.route-wiping body {
   align-items: flex-start;
 }
 
-.swarm-page-clone .sr-pending {
+.swarm-page-clone .sr-pending,
+.swarm-page-clone .anim-stagger,
+.swarm-page-clone .stagger-item {
   opacity: 1 !important;
   transform: none !important;
 }

@@ -15,7 +15,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=2';
+import { playPageSwarmTransition } from './swarm-intro.js?v=3';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.
@@ -407,15 +407,12 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   function selectTab(nextTabId) {
     if (!DEMO_TABS.some((t) => t.id === nextTabId)) return;
     if (demo.tab === nextTabId) return;
-    playPageSwarmTransition(
-      root.parentElement || root,
-      () => {
-        navAnim = '';
-        demo.tab = nextTabId;
-        render({ resetScroll: false });
-      },
-      { mode: 'short', durationMs: 1250 }
-    );
+    const prevIdx = DEMO_TABS.findIndex((t) => t.id === demo.tab);
+    const nextIdx = DEMO_TABS.findIndex((t) => t.id === nextTabId);
+    navAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
+    demo.tab = nextTabId;
+    render({ resetScroll: true });
+    navAnim = '';
   }
 
   function startFocusTick() {

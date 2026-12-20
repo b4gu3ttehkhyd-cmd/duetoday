@@ -7,10 +7,11 @@ import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=2';
+import { playPageSwarmTransition } from './swarm-intro.js?v=3';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;
+let detachTopbarScrollAutoHide = null;
 
 const LANDING_NAV_ITEMS = [
   {
@@ -1165,6 +1166,7 @@ export function renderLandingHub({
       syncNavActiveState();
       if (!mainEl) return;
       clearPageTransitionClasses();
+      if (topbarEl) topbarEl.classList.remove('is-scroll-hidden');
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
       mainEl.focus({ preventScroll: true });
@@ -1330,49 +1332,53 @@ export function renderLandingHub({
     clearScrollRevealPending(mainEl);
   }
 
+  let topbarEl = null;
+
+  topbarEl = el(
+    'header',
+    { className: 'landing-topbar' },
+    el(
+      'div',
+      { className: 'landing-nav' },
+      el(
+        'a',
+        {
+          href: '#top',
+          className: 'brand-lockup brand-link',
+          onClick: (e) => {
+            e.preventDefault();
+            if (activeLandingPage) {
+              navigateLandingPage(null, e, { preferBrandIcon: true });
+            } else {
+              playPageSwarmTransition(
+                shellEl?.parentElement || shellEl,
+                () => {
+                  setOpenDropdown(null);
+                  setMobileMenuOpen(false);
+                },
+                { mode: 'short', durationMs: 1350 }
+              );
+            }
+          }
+        },
+        el('img', { src: './icons/icon.svg', alt: 'DueToday icon', className: 'brand-icon', width: '38', height: '38' }),
+        el(
+          'div',
+          { className: 'brand-text' },
+          el('span', { className: 'brand-name' }, 'DueToday'),
+          el('span', { className: 'brand-tagline' }, 'Academic Planner')
+        )
+      ),
+      navLinksEl,
+      el('div', { className: 'landing-nav-actions' }, menuBtnEl, ...navActions)
+    )
+  );
+
   shellEl = el(
     'div',
     { className: 'landing-shell', id: 'top' },
     el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content'),
-    el(
-      'header',
-      { className: 'landing-topbar' },
-      el(
-        'div',
-        { className: 'landing-nav' },
-        el(
-          'a',
-          {
-            href: '#top',
-            className: 'brand-lockup brand-link',
-            onClick: (e) => {
-              e.preventDefault();
-              if (activeLandingPage) {
-                navigateLandingPage(null, e, { preferBrandIcon: true });
-              } else {
-                playPageSwarmTransition(
-                  shellEl?.parentElement || shellEl,
-                  () => {
-                    setOpenDropdown(null);
-                    setMobileMenuOpen(false);
-                  },
-                  { mode: 'short', durationMs: 1350 }
-                );
-              }
-            }
-          },
-          el('img', { src: './icons/icon.svg', alt: 'DueToday icon', className: 'brand-icon', width: '38', height: '38' }),
-          el(
-            'div',
-            { className: 'brand-text' },
-            el('span', { className: 'brand-name' }, 'DueToday'),
-            el('span', { className: 'brand-tagline' }, 'Academic Planner')
-          )
-        ),
-        navLinksEl,
-        el('div', { className: 'landing-nav-actions' }, menuBtnEl, ...navActions)
-      )
-    ),
+    topbarEl,
     mainEl,
     !user
       ? el(
@@ -1403,6 +1409,82 @@ export function renderLandingHub({
         )
       : null
   );
+
+  if (detachTopbarScrollAutoHide) {
+    detachTopbarScrollAutoHide();
+    detachTopbarScrollAutoHide = null;
+  }
+
+  if (typeof window !== 'undefined' && topbarEl) {
+    let lastScrollY = Math.max(0, window.scrollY || 0);
+    let downAccum = 0;
+    let upAccum = 0;
+    let scrollRafId = 0;
+
+    const showTopbar = () => {
+      topbarEl.classList.remove('is-scroll-hidden');
+    };
+
+    const syncTopbarVisibility = () => {
+      scrollRafId = 0;
+      if (!topbarEl.isConnected) {
+        if (detachTopbarScrollAutoHide) {
+          detachTopbarScrollAutoHide();
+          detachTopbarScrollAutoHide = null;
+        }
+        return;
+      }
+
+      const currentY = Math.max(0, window.scrollY || 0);
+      const delta = currentY - lastScrollY;
+      lastScrollY = currentY;
+
+      const keepVisible =
+        currentY <= 48 ||
+        Boolean(openDropdownId) ||
+        mobileMenuOpen ||
+        topbarEl.contains(document.activeElement) ||
+        Boolean(document.querySelector('.swarm-intro-overlay'));
+
+      if (keepVisible) {
+        downAccum = 0;
+        upAccum = 0;
+        showTopbar();
+        return;
+      }
+
+      if (delta > 0) {
+        downAccum += delta;
+        upAccum = 0;
+        if (currentY > 72 && downAccum >= 18) {
+          topbarEl.classList.add('is-scroll-hidden');
+        }
+      } else if (delta < 0) {
+        upAccum += -delta;
+        downAccum = 0;
+        if (upAccum >= 8) {
+          showTopbar();
+        }
+      }
+    };
+
+    const onWindowScroll = () => {
+      if (scrollRafId) return;
+      scrollRafId = window.requestAnimationFrame(syncTopbarVisibility);
+    };
+
+    topbarEl.addEventListener('focusin', showTopbar);
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+
+    detachTopbarScrollAutoHide = () => {
+      if (scrollRafId) {
+        window.cancelAnimationFrame(scrollRafId);
+        scrollRafId = 0;
+      }
+      window.removeEventListener('scroll', onWindowScroll);
+      topbarEl.removeEventListener('focusin', showTopbar);
+    };
+  }
 
   shellEl.addEventListener('click', (e) => {
     if (!mobileMenuOpen && !openDropdownId) return;

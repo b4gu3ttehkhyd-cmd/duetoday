@@ -96,12 +96,12 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=101';
+import { renderLandingHub } from './landing.js?v=102';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=2';
+} from './swarm-intro.js?v=3';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -126,7 +126,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=12';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=14';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -1167,26 +1167,19 @@ function navigateToTab(tabId) {
   }
   const wasNoteDetail = Boolean(state.detailNoteDocId);
   const wasItemDetail = Boolean(state.detailItemKey);
-  const isSameView = tabId === state.activeTab && !wasNoteDetail && !wasItemDetail;
-
-  const applyTabSwap = () => {
-    initialSwarmHandled = true;
-    state.detailNoteDocId = null;
-    clearDetailItemState();
+  const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
+  const nextIdx = TABS.findIndex((t) => t.id === tabId);
+  state.detailNoteDocId = null;
+  clearDetailItemState();
+  if (wasNoteDetail || wasItemDetail) {
+    pendingNavAnim = 'tab-fade';
+  } else if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
+    pendingNavAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
+  } else {
     pendingNavAnim = null;
-    state.activeTab = tabId;
-    render();
-  };
-
-  if (isSameView) {
-    applyTabSwap();
-    return;
   }
-
-  playPageSwarmTransition(appRoot, applyTabSwap, {
-    mode: 'short',
-    durationMs: 1250
-  });
+  state.activeTab = tabId;
+  render();
 }
 
 function selectClassDay(dayIso) {
@@ -1527,7 +1520,7 @@ function enterLocalWorkspace({ resetEmpty = false, resetSample = false } = {}) {
   setLocalWorkspaceSessionActive(true);
   reconcileFocusTimer();
   startBrowserReminderEngine();
-  pendingNavAnim = 'tab-fade';
+  pendingNavAnim = null;
   render();
 }
 
@@ -7259,6 +7252,9 @@ async function bootstrap() {
   unsubAuthState = onAuthChanged(async (user) => {
     if (runId !== bootstrapRunSeq) return;
     clearStartupAuthWatchdog();
+    const enteringWorkspaceFromLanding = Boolean(
+      user && initialAuthResolved && (state.showLanding || !state.user || state.isLocalWorkspace)
+    );
     try {
       const nextUid = user?.uid || '';
       if (!user || nextUid !== activeAuthUid) {
@@ -7320,7 +7316,20 @@ async function bootstrap() {
       }
     } finally {
       initialAuthResolved = true;
-      render();
+      if (enteringWorkspaceFromLanding) {
+        initialSwarmHandled = true;
+        suppressSwarmIntroForCurrentLoad();
+        playPageSwarmTransition(
+          appRoot,
+          () => {
+            pendingNavAnim = null;
+            render();
+          },
+          { mode: 'short', durationMs: 1400 }
+        );
+      } else {
+        render();
+      }
       if (state.modal) {
         renderModal();
       }

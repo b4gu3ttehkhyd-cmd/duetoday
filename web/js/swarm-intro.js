@@ -348,10 +348,17 @@ function buildSanitizedPageClone(targetRoot) {
     const n = allNodes[i];
     if (n.hasAttribute('id')) n.removeAttribute('id');
     if (n.hasAttribute('tabindex')) n.setAttribute('tabindex', '-1');
-    if (n.classList?.contains('sr-pending')) {
-      n.classList.remove('sr-pending');
+    if (n.classList) {
+      n.classList.remove(
+        'sr-pending',
+        'anim-tab-fade',
+        'anim-tab-next',
+        'anim-tab-prev',
+        'anim-stagger',
+        'stagger-item'
+      );
     }
-    if (n.classList?.contains('scroll-reveal') || n.classList?.contains('anim-stagger')) {
+    if (n.classList?.contains('scroll-reveal') || n.style?.opacity === '0') {
       n.style.opacity = '';
       n.style.transform = '';
     }
@@ -466,9 +473,12 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     { sel: '.site-footer', prio: 96 },
     // Workspace & Interactive Demo views
     { sel: '.desktop-rail', prio: 99 },
+    { sel: '.rail-nav-list', prio: 93 },
     { sel: '.rail-user-card', prio: 90 },
     { sel: '.demo-context-ribbon', prio: 98 },
+    { sel: '.sync-status-pill', prio: 91 },
     { sel: '.pulse-card', prio: 99 },
+    { sel: '.pulse-metric', prio: 90 },
     { sel: '.today-weekly-strip', prio: 95 },
     { sel: '.grade-card', prio: 91 },
     { sel: '.day-strip', prio: 95 },
@@ -476,6 +486,7 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     { sel: '.due-hidden-banner', prio: 91 },
     { sel: '.item-card', prio: 93 },
     { sel: '.announcement-card-open', prio: 90 },
+    { sel: '.empty-state', prio: 90 },
     { sel: '.card', prio: 96 },
     { sel: '.card-subtle', prio: 92 },
     { sel: '.seg-control', prio: 90 },
@@ -536,8 +547,8 @@ function walkClonedPageTargets(cloneHost, worldEl, { mode = 'full', viewportTop 
     { sel: '.faq-summary > span:first-child', prio: 89 },
     { sel: '.canvas-path-chip', prio: 86 },
     { sel: '.hero-eligibility-note', prio: 80 },
-    { sel: '.pulse-greeting, .pulse-subtitle, .pulse-metric-value', prio: 94 },
-    { sel: '.section-header h2, .item-title, .rail-user-name', prio: 91 },
+    { sel: '.pulse-greeting, .pulse-subtitle, .pulse-metric-value, .pulse-metric-label', prio: 94 },
+    { sel: '.eyebrow, .section-header h2, .section-title, .item-title, .rail-user-name', prio: 91 },
     { sel: '.rail-btn-label', prio: 84 },
     { sel: '.subpage-guide-card p, .subpage-guide-list li, .landing-legal-page p', prio: 82 },
     { sel: '.feature-card p, .workflow-step p, .canvas-step-body p, .faq-answer, .card > p, .card-subtle p', prio: 78 }
@@ -772,6 +783,11 @@ export function startLandingSwarmIntro(
   world.className = 'swarm-camera-world';
   stage.appendChild(world);
 
+  const liveWorkspaceMain = targetRoot.querySelector?.('.workspace-main');
+  const liveRail = targetRoot.querySelector?.('.desktop-rail');
+  const liveWorkspaceMainScrollTop = liveWorkspaceMain ? liveWorkspaceMain.scrollTop : 0;
+  const liveRailScrollTop = liveRail ? liveRail.scrollTop : 0;
+
   const cloneHost = buildSanitizedPageClone(targetRoot);
   world.appendChild(cloneHost);
 
@@ -783,6 +799,17 @@ export function startLandingSwarmIntro(
   document.body.style.overflow = 'hidden';
   targetRoot.classList.add('swarm-underlay-hidden');
   document.body.appendChild(overlay);
+
+  if (introMode === 'short') {
+    const clonedWorkspaceMain = cloneHost.querySelector('.workspace-main');
+    if (clonedWorkspaceMain && liveWorkspaceMainScrollTop > 0) {
+      clonedWorkspaceMain.scrollTop = liveWorkspaceMainScrollTop;
+    }
+    const clonedRail = cloneHost.querySelector('.desktop-rail');
+    if (clonedRail && liveRailScrollTop > 0) {
+      clonedRail.scrollTop = liveRailScrollTop;
+    }
+  }
 
   const rawCloneHeight = Math.max(vh, Math.round(cloneHost.scrollHeight || vh));
   const effectiveScrollY =
