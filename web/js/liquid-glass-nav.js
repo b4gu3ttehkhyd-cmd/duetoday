@@ -673,6 +673,14 @@ function createLiquidGlassStageController() {
     const opaByEl = isAnimatingNow ? new Map() : null;
     const readOpacity = (el) => {
       if (opaByEl && opaByEl.has(el)) return opaByEl.get(el);
+      const inlineOpa = el.style?.opacity;
+      if (inlineOpa !== undefined && inlineOpa !== '') {
+        const parsed = parseFloat(inlineOpa);
+        if (Number.isFinite(parsed)) {
+          if (opaByEl) opaByEl.set(el, parsed);
+          return parsed;
+        }
+      }
       const raw = parseFloat(window.getComputedStyle(el).opacity);
       const val = Number.isFinite(raw) ? raw : 1;
       if (opaByEl) opaByEl.set(el, val);
@@ -687,6 +695,33 @@ function createLiquidGlassStageController() {
       if (!node.isConnected) continue;
       if (entry.isSegThumb && node.parentElement?.classList.contains('is-inactive')) {
         continue;
+      }
+      let surfOpa = 1;
+      if (entry.trackSelfOpacity && node.classList.contains('sr-pending')) {
+        continue;
+      }
+      let hasSrAnimating = entry.trackSelfOpacity && node.classList.contains('sr-animating');
+      if (entry.animAncestors.length > 0) {
+        let ancestorPending = false;
+        for (let a = 0; a < entry.animAncestors.length; a++) {
+          const anc = entry.animAncestors[a];
+          if (!anc.isConnected) continue;
+          if (
+            anc.classList.contains('sr-pending') ||
+            anc.dataset?.morphVisible === 'false' ||
+            anc.style?.visibility === 'hidden'
+          ) {
+            ancestorPending = true;
+            break;
+          }
+          if (
+            anc.classList.contains('sr-animating') ||
+            (anc.style?.opacity !== undefined && anc.style.opacity !== '')
+          ) {
+            hasSrAnimating = true;
+          }
+        }
+        if (ancestorPending) continue;
       }
       const r = node.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
@@ -728,26 +763,6 @@ function createLiquidGlassStageController() {
         continue;
       }
 
-      let surfOpa = 1;
-      if (entry.trackSelfOpacity && node.classList.contains('sr-pending')) {
-        continue;
-      }
-      let hasSrAnimating = entry.trackSelfOpacity && node.classList.contains('sr-animating');
-      if (entry.animAncestors.length > 0) {
-        let ancestorPending = false;
-        for (let a = 0; a < entry.animAncestors.length; a++) {
-          const anc = entry.animAncestors[a];
-          if (!anc.isConnected) continue;
-          if (anc.classList.contains('sr-pending')) {
-            ancestorPending = true;
-            break;
-          }
-          if (anc.classList.contains('sr-animating')) {
-            hasSrAnimating = true;
-          }
-        }
-        if (ancestorPending) continue;
-      }
       if ((isAnimatingNow || hasSrAnimating) && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
         if (entry.trackSelfOpacity) {
           surfOpa *= readOpacity(node);

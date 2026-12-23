@@ -370,11 +370,14 @@ test('attachMobileLandingDeck follows scroll in 1 frame, uses transform-only sce
     const scenes = mainEl.querySelectorAll('.landing-morph-scene');
     assert.equal(scenes.length, 5);
 
-    // At initial rest (progress = 0): stage is NOT busy, inactive scenes 1-4 skip WebGL (sr-pending), only scene 0 & pre-promoted adjacent scene 1 promoted
+    // Stage never pauses WebGL glass or adds busy/sr-pending classes on scroll start or during morph
     assert.equal(stage.classList.contains('is-morph-busy'), false);
+    assert.equal(stage.classList.contains('sr-pending'), false);
     assert.equal(scenes[0].style.visibility, 'visible');
+    assert.equal(scenes[0].dataset.morphVisible, 'true');
     for (let i = 2; i < 5; i += 1) {
       assert.equal(scenes[i].style.visibility, 'hidden');
+      assert.equal(scenes[i].dataset.morphVisible, 'false');
       assert.equal(scenes[i].style.pointerEvents, 'none');
       assert.equal(scenes[i].style.willChange, '', 'non-adjacent scenes must not be promoted');
     }
@@ -388,9 +391,13 @@ test('attachMobileLandingDeck follows scroll in 1 frame, uses transform-only sce
     assert.equal(framesUsed, 1, 'direct scroll mapping must settle in 1 frame with zero trailing pause');
     assert.ok(Math.abs(deck.getProgress() - midMorphY / layout.maxScroll) < 0.0001);
 
-    // Stage pauses WebGL & backdrop blur via is-morph-busy + sr-pending during morph
-    assert.equal(stage.classList.contains('is-morph-busy'), true);
-    assert.equal(stage.classList.contains('sr-pending'), true);
+    // Stage and scenes stay free of is-morph-busy / sr-pending so liquid-glass pills keep their fill while scrolling
+    assert.equal(stage.classList.contains('is-morph-busy'), false);
+    assert.equal(stage.classList.contains('sr-pending'), false);
+    assert.equal(scenes[0].classList.contains('sr-pending'), false);
+    assert.equal(scenes[1].classList.contains('sr-pending'), false);
+    assert.equal(scenes[0].dataset.morphVisible, 'true');
+    assert.equal(scenes[1].dataset.morphVisible, 'true');
 
     // Full-screen scene containers animate transform only (never opacity or clip-path)
     assert.equal(scenes[0].style.opacity, '', 'scene container must stay transform-only (no full-screen opacity repaint)');
@@ -401,6 +408,7 @@ test('attachMobileLandingDeck follows scroll in 1 frame, uses transform-only sce
     assert.equal(scenes[1].style.willChange, 'transform');
     for (let i = 2; i < 5; i += 1) {
       assert.equal(scenes[i].style.visibility, 'hidden');
+      assert.equal(scenes[i].dataset.morphVisible, 'false');
       assert.equal(scenes[i].style.willChange, '');
     }
 
@@ -434,17 +442,21 @@ test('attachMobileLandingDeck follows scroll in 1 frame, uses transform-only sce
   }
 });
 
-test('Landing CSS defines sticky morph stage, busy-mode backdrop bypass, non-reflow hidden scenes, compact phone footer, reduced-motion stack, and sw.js caches module', () => {
+test('Landing CSS preserves live WebGL liquid-glass pills on scroll, uncollapses swarm clone scenes, keeps compact phone footer & reduced-motion stack, and sw.js caches module', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const css = fs.readFileSync(path.join(root, 'web/styles.css'), 'utf8');
+  const lgJs = fs.readFileSync(path.join(root, 'web/js/liquid-glass-nav.js'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8');
 
   assert.match(css, /\.landing-shell\.is-landing-morph/);
   assert.match(css, /\.landing-morph-stage\s*\{[^}]*position:\s*sticky/);
-  assert.match(css, /\.landing-morph-stage\.is-morph-busy[\s\S]*?backdrop-filter:\s*none\s*!important/);
+  assert.doesNotMatch(css, /\.landing-morph-stage\.is-morph-busy/, 'must never swap button/glass styles during scroll');
   assert.doesNotMatch(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*visibility:\s*hidden\s*!important/);
   assert.doesNotMatch(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*display:\s*none/);
   assert.doesNotMatch(css, /\.landing-morph-scene\s*\{[^}]*will-change:/);
+  assert.match(css, /\.swarm-page-clone \.landing-morph-scene\s*\{[^}]*position:\s*relative\s*!important/);
+  assert.match(css, /\.swarm-page-clone \.landing-morph-scene\s*\{[^}]*visibility:\s*visible\s*!important/);
+  assert.match(lgJs, /anc\.dataset\?\.morphVisible === 'false'/);
   assert.match(css, /\.site-footer-mobile-build/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(sw, /\.\/js\/mobile-landing-deck\.js\?v=1/);

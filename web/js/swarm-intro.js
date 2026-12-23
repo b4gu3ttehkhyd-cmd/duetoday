@@ -512,6 +512,9 @@ function buildSanitizedPageClone(targetRoot) {
     if (n.classList) {
       n.classList.remove(
         'sr-pending',
+        'sr-animating',
+        'is-morph-busy',
+        'detail-anim-stagger',
         'anim-tab-fade',
         'anim-tab-next',
         'anim-tab-prev',
@@ -519,9 +522,37 @@ function buildSanitizedPageClone(targetRoot) {
         'stagger-item'
       );
     }
-    if (n.classList?.contains('scroll-reveal') || n.style?.opacity === '0') {
+    const isMorphContainer =
+      n.classList?.contains('landing-morph-track') ||
+      n.classList?.contains('landing-morph-stage') ||
+      n.classList?.contains('landing-morph-scene') ||
+      n.classList?.contains('landing-morph-sheet');
+    if (isMorphContainer) {
+      n.style.height = '';
+      n.style.position = '';
+      n.style.visibility = '';
       n.style.opacity = '';
       n.style.transform = '';
+      n.style.zIndex = '';
+      n.style.pointerEvents = '';
+      n.style.willChange = '';
+      if (n.classList.contains('landing-morph-scene')) {
+        n.dataset.morphVisible = 'true';
+        n.removeAttribute('aria-hidden');
+      }
+      continue;
+    }
+    if (
+      n.classList?.contains('scroll-reveal') ||
+      n.style?.opacity !== '' ||
+      n.style?.visibility === 'hidden' ||
+      n.style?.willChange !== ''
+    ) {
+      n.style.opacity = '';
+      n.style.transform = '';
+      n.style.visibility = '';
+      n.style.willChange = '';
+      n.style.clipPath = '';
     }
   }
 
@@ -941,8 +972,11 @@ export function startLandingSwarmIntro(
   overlay.setAttribute('data-swarm-phase', introMode === 'short' ? 'static' : 'hero');
   overlay.setAttribute('data-swarm-scroll-y', String(startScrollY));
   overlay.setAttribute('role', 'presentation');
-  overlay.style.backgroundColor = bgColor;
-  overlay.style.setProperty('--swarm-bg', bgColor);
+  const hasLiveOpticsBg =
+    !document.body.classList.contains('no-webgl') &&
+    Boolean(document.getElementById('lg-bg'));
+  overlay.style.backgroundColor = hasLiveOpticsBg ? 'transparent' : bgColor;
+  overlay.style.setProperty('--swarm-bg', hasLiveOpticsBg ? 'transparent' : bgColor);
   overlay.style.setProperty('--swarm-box-stroke', palette.boxStroke);
   overlay.style.setProperty('--swarm-box-fill', palette.boxFill);
   overlay.style.setProperty('--swarm-handle-fill', palette.handleFill);
@@ -1147,7 +1181,7 @@ export function startLandingSwarmIntro(
       window.removeEventListener(evtName, blockPointerInput, { capture: true });
     }
     document.documentElement.classList.remove('swarm-scroll-locked');
-    document.body.classList.remove('swarm-scroll-locked');
+    document.body.classList.remove('swarm-scroll-locked', 'swarm-revealing-underlay');
     document.documentElement.style.overflow = prevHtmlOverflow;
     document.body.style.overflow = prevBodyOverflow;
     document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
@@ -1408,6 +1442,7 @@ export function startLandingSwarmIntro(
 
   const revealUnderlayVisually = () => {
     targetRoot.classList.remove('swarm-underlay-hidden');
+    document.body.classList.add('swarm-revealing-underlay');
   };
 
   const revealRealPageAndTeardown = ({ immediate = false } = {}) => {
