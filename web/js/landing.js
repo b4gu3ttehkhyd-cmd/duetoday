@@ -2652,7 +2652,7 @@ function renderIosCard({ platform, onOpenIosGuide }) {
       { className: 'platform-card-cta' },
       el(
         'button',
-        { type: 'button', className: 'btn btn-secondary btn-block', onClick: onOpenIosGuide },
+        { type: 'button', className: 'btn btn-primary btn-block', onClick: onOpenIosGuide },
         icon('shareIos', 18),
         platform.isStandalone ? 'View Home Screen Setup Info' : 'iPhone Home Screen Guide'
       )

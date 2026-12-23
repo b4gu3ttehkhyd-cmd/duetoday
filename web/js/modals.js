@@ -1915,7 +1915,7 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
-      className: 'btn btn-primary btn-block auth-chooser-btn',
+      className: 'btn btn-outline btn-block auth-chooser-btn',
       onClick: () => startGoogleFlow()
     },
     icon('globe', 18),
@@ -1926,7 +1926,7 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
-      className: 'btn btn-outline btn-block auth-chooser-btn',
+      className: 'btn btn-primary btn-block auth-chooser-btn',
       onClick: () => setMode(intent === 'getstarted' ? 'signup' : 'signin')
     },
     icon('mail', 18),
@@ -1943,7 +1943,7 @@ export function renderEmailAuthModal({
         ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with your own read-only, device-only access token.'
         : 'Choose how you want to sign in. If school Wi-Fi blocks Google popups, use Email or a One-Time Email Link.'
     ),
-    el('div', { className: 'stack-sm', style: { gap: '9px' } }, onGoogleFallback ? chooserGoogleBtn : null, chooserEmailBtn),
+    el('div', { className: 'stack-sm', style: { gap: '9px' } }, chooserEmailBtn, onGoogleFallback ? chooserGoogleBtn : null),
     intent === 'getstarted'
       ? el(
           'div',
