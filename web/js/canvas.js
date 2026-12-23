@@ -903,6 +903,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         ? plannable.points_possible
         : null,
       descriptionPlain: stripHtmlToPlain(plannable?.description || plannable?.details || ''),
+      descriptionHtml: String(plannable?.description || plannable?.details || '').slice(0, 60000),
       htmlUrl: htmlUrl ? htmlUrl.slice(0, 1000) : null,
       canvasSubmitted,
       canvasGraded,
@@ -937,6 +938,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       allDay: false,
       pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
       descriptionPlain: stripHtmlToPlain(a.description || ''),
+      descriptionHtml: String(a.description || '').slice(0, 60000),
       htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
       canvasSubmitted: isSubmittedOrExcused,
       canvasGraded: isGraded,
@@ -970,6 +972,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         allDay: false,
         pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
         descriptionPlain: stripHtmlToPlain(a.description || ''),
+        descriptionHtml: String(a.description || '').slice(0, 60000),
         htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
         canvasSubmitted: subDetails.submitted,
         canvasGraded: subDetails.graded,
@@ -1063,3 +1066,519 @@ export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken,
     };
   }
 }
+
+/**
+ * Fetches full assignment details (rich HTML description + attachments) and prefetches
+ * Canvas file metadata in parallel so downloads are ready before the student taps.
+ * Gracefully degrades if an older Cloudflare Worker hasn't allowlisted the new file routes yet.
+ */
+export async function fetchAssignmentDetailAndFiles({
+  schoolHost,
+  accessToken,
+  proxyUrl,
+  courseId,
+  assignmentId,
+  parseContentFn,
+  fallbackDescriptionHtml = '',
+  fallbackDescriptionPlain = '',
+  getFirebaseIdToken = null
+}) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const cid = String(courseId || '').trim();
+  const aid = String(assignmentId || '').trim();
+  const base = normalizeProxyUrl(proxyUrl);
+
+  if (!base || !host || !token || !cid || !aid || !/^\d+$/.test(cid) || !/^\d+$/.test(aid)) {
+    const parsed = typeof parseContentFn === 'function'
+      ? parseContentFn({
+          descriptionHtml: fallbackDescriptionHtml,
+          descriptionPlain: fallbackDescriptionPlain,
+          attachments: [],
+          schoolHost: host,
+          defaultCourseId: cid
+        })
+      : { plainText: fallbackDescriptionPlain, links: [], fileRefs: [] };
+    return {
+      descriptionHtml: fallbackDescriptionHtml,
+      descriptionPlain: parsed.plainText || fallbackDescriptionPlain,
+      links: parsed.links || [],
+      files: parsed.fileRefs || [],
+      proxyNeedsFilesUpdate: false,
+      fetchError: ''
+    };
+  }
+
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  let assignmentDto = null;
+  let proxyNeedsFilesUpdate = false;
+  let fetchError = '';
+
+  try {
+    assignmentDto = await canvasGetJson({
+      proxyUrl: base,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments/${encodeURIComponent(aid)}`,
+      firebaseAuthHeaders
+    });
+  } catch (err) {
+    if (isProxyAllowlistError(err)) {
+      proxyNeedsFilesUpdate = true;
+      // Older Cloudflare Worker fallback: pull from already-allowlisted /courses/:cid/assignments list
+      try {
+        const list = await canvasGetJson({
+          proxyUrl: base,
+          schoolHost: host,
+          accessToken: token,
+          pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments?per_page=100`,
+          firebaseAuthHeaders
+        });
+        assignmentDto = Array.isArray(list) ? list.find((a) => String(a?.id) === aid) || null : null;
+      } catch (fallbackErr) {
+        fetchError = fallbackErr?.message || 'Could not load full assignment details from Canvas.';
+      }
+    } else {
+      fetchError = err?.message || 'Could not load full assignment details from Canvas.';
+    }
+  }
+
+  const descriptionHtml = String(assignmentDto?.description || fallbackDescriptionHtml || '').slice(0, 60000);
+  const rawAttachments = Array.isArray(assignmentDto?.attachments) ? assignmentDto.attachments : [];
+
+  const parsed = typeof parseContentFn === 'function'
+    ? parseContentFn({
+        descriptionHtml,
+        descriptionPlain: fallbackDescriptionPlain,
+        attachments: rawAttachments,
+        schoolHost: host,
+        defaultCourseId: cid
+      })
+    : { plainText: stripHtmlToPlain(descriptionHtml) || fallbackDescriptionPlain, links: [], fileRefs: [] };
+
+  const initialFiles = Array.isArray(parsed.fileRefs) ? parsed.fileRefs : [];
+
+  // Prefetch metadata for each discovered Canvas file in parallel so names, sizes, and MIME types are ready immediately
+  const enrichedFiles = await Promise.all(
+    initialFiles.map(async (ref) => {
+      const fid = String(ref.fileId || '').trim();
+      const fileCid = String(ref.courseId || cid || '').trim();
+      if (!/^\d+$/.test(fid)) return { ...ref, fetchable: false };
+      if (proxyNeedsFilesUpdate) {
+        return {
+          ...ref,
+          fetchable: false,
+          fetchError: 'File downloads require the updated Canvas proxy. Open in Canvas instead.'
+        };
+      }
+      const metaPath = /^\d+$/.test(fileCid)
+        ? `/api/v1/courses/${encodeURIComponent(fileCid)}/files/${encodeURIComponent(fid)}`
+        : `/api/v1/files/${encodeURIComponent(fid)}`;
+      try {
+        const meta = await canvasGetJson({
+          proxyUrl: base,
+          schoolHost: host,
+          accessToken: token,
+          pathAndQuery: metaPath,
+          firebaseAuthHeaders
+        });
+        return {
+          ...ref,
+          fileId: fid,
+          courseId: fileCid,
+          displayName: String(meta?.display_name || meta?.filename || ref.displayName || `File ${fid}`).trim(),
+          filename: String(meta?.filename || meta?.display_name || ref.filename || `file-${fid}`).trim(),
+          contentType: String(meta?.['content-type'] || meta?.content_type || ref.contentType || '').trim(),
+          size: Number.isFinite(Number(meta?.size)) ? Number(meta.size) : ref.size,
+          lockedForUser: Boolean(meta?.locked_for_user),
+          fetchable: !meta?.locked_for_user,
+          fetchError: meta?.locked_for_user ? 'This file is locked in Canvas.' : '',
+          sourceLabel: 'From Assignment'
+        };
+      } catch (err) {
+        if (isProxyAllowlistError(err)) {
+          proxyNeedsFilesUpdate = true;
+          return {
+            ...ref,
+            fileId: fid,
+            courseId: fileCid,
+            fetchable: false,
+            fetchError: 'File downloads require updating the Cloudflare Worker proxy. Open in Canvas instead.',
+            sourceLabel: 'From Assignment'
+          };
+        }
+        return {
+          ...ref,
+          fileId: fid,
+          courseId: fileCid,
+          fetchable: false,
+          fetchError: err?.message || 'Could not load this file from Canvas.',
+          sourceLabel: 'From Assignment'
+        };
+      }
+    })
+  );
+
+  return {
+    descriptionHtml,
+    descriptionPlain: parsed.plainText || stripHtmlToPlain(descriptionHtml) || fallbackDescriptionPlain,
+    links: parsed.links || [],
+    files: enrichedFiles.map((f) => ({ ...f, sourceLabel: f.sourceLabel || 'From Assignment' })),
+    proxyNeedsFilesUpdate,
+    fetchError
+  };
+}
+
+/**
+ * Downloads a Canvas attachment blob through DueToday's read-only school proxy
+ * with live progress callbacks. The student's Canvas token is sent ONLY to the
+ * read-only proxy for their school host (the proxy strips Authorization before
+ * following Canvas's signed CDN download redirect).
+ */
+export async function downloadCanvasFileBlob({
+  schoolHost,
+  accessToken,
+  proxyUrl,
+  file,
+  onProgress = null,
+  getFirebaseIdToken = null
+}) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const base = normalizeProxyUrl(proxyUrl);
+  const fid = String(file?.fileId || '').trim();
+  const cid = String(file?.courseId || '').trim();
+  if (!base || !host || !token || !/^\d+$/.test(fid)) {
+    throw new Error('Could not fetch this file from Canvas. Open in Canvas instead.');
+  }
+
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  const query = file?.verifier ? `?verifier=${encodeURIComponent(file.verifier)}&download_frd=1` : '?download_frd=1';
+  const pathAndQuery = /^\d+$/.test(cid)
+    ? `/courses/${encodeURIComponent(cid)}/files/${encodeURIComponent(fid)}/download${query}`
+    : `/files/${encodeURIComponent(fid)}/download${query}`;
+  const url = `${base}${pathAndQuery}`;
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      headers: {
+        ...(firebaseAuthHeaders || {}),
+        Authorization: `Bearer ${token}`,
+        'X-Canvas-Host': host,
+        Accept: '*/*'
+      },
+      cache: 'no-store'
+    },
+    30_000
+  );
+
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const txt = await res.text();
+      try {
+        const parsed = JSON.parse(txt);
+        detail = parsed?.error || parsed?.errors?.[0]?.message || '';
+      } catch {
+        detail = txt.slice(0, 180);
+      }
+    } catch {
+      // Ignore body read error
+    }
+    if (res.status === 403 && /not allowlisted/i.test(detail)) {
+      const err = new Error('File downloads require updating the Canvas proxy Worker. Open the assignment in Canvas instead.');
+      err.isProxyAllowlist = true;
+      throw err;
+    }
+    throw new Error(detail || `Could not download file from Canvas (HTTP ${res.status}).`);
+  }
+
+  const contentType = res.headers.get('content-type') || file?.contentType || 'application/octet-stream';
+  const totalBytes = Number(res.headers.get('content-length') || file?.size || 0);
+
+  let blob;
+  if (res.body && typeof res.body.getReader === 'function' && typeof onProgress === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    onProgress({ loaded: 0, total: totalBytes, percent: totalBytes > 0 ? 0 : null });
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const percent = totalBytes > 0 ? Math.min(99, Math.round((loaded / totalBytes) * 100)) : null;
+        onProgress({ loaded, total: totalBytes, percent });
+      }
+    }
+    blob = new Blob(chunks, { type: contentType });
+    onProgress({ loaded, total: loaded || totalBytes, percent: 100 });
+  } else {
+    if (typeof onProgress === 'function') {
+      onProgress({ loaded: 0, total: totalBytes, percent: null });
+    }
+    blob = await res.blob();
+    if (typeof onProgress === 'function') {
+      onProgress({ loaded: blob.size, total: blob.size, percent: 100 });
+    }
+  }
+
+  return {
+    blob,
+    contentType,
+    filename: String(file?.filename || file?.displayName || `canvas-file-${fid}`).trim()
+  };
+}
+
+/**
+ * Lists published Canvas Pages for a course (read-only, device-only token).
+ * Gracefully degrades with a clear Open in Canvas fallback if Pages are disabled or proxy needs updating.
+ */
+export async function fetchCoursePages({
+  schoolHost,
+  accessToken,
+  proxyUrl,
+  courseId,
+  getFirebaseIdToken = null
+}) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const cid = String(courseId || '').trim();
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base || !host || !token || !/^\d+$/.test(cid)) {
+    return {
+      pages: [],
+      proxyNeedsUpdate: false,
+      error: 'Connect Canvas on this device to browse course Pages, or open this course in Canvas.'
+    };
+  }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  try {
+    const list = await canvasGetJson({
+      proxyUrl: base,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/pages?per_page=100&sort=updated_at&order=desc`,
+      firebaseAuthHeaders
+    });
+    const pages = (Array.isArray(list) ? list : [])
+      .filter((p) => p && p.published !== false && (p.url || p.page_id != null))
+      .map((p) => ({
+        slug: String(p.url || p.page_id).trim(),
+        title: String(p.title || p.url || 'Untitled Page').trim().slice(0, 240),
+        updatedAtMillis: parseIsoMillis(p.updated_at || p.created_at),
+        frontPage: Boolean(p.front_page),
+        htmlUrl: p.html_url
+          ? String(p.html_url).slice(0, 1000)
+          : `https://${host}/courses/${encodeURIComponent(cid)}/pages/${encodeURIComponent(String(p.url || p.page_id))}`
+      }));
+    return { pages, proxyNeedsUpdate: false, error: '' };
+  } catch (err) {
+    if (isProxyAllowlistError(err)) {
+      return {
+        pages: [],
+        proxyNeedsUpdate: true,
+        error: 'Browsing course Pages requires updating the Cloudflare Worker proxy. Open this course in Canvas instead.'
+      };
+    }
+    return {
+      pages: [],
+      proxyNeedsUpdate: false,
+      error: err?.message || 'Course Pages are unavailable for this class in Canvas. Open in Canvas instead.'
+    };
+  }
+}
+
+/**
+ * Fetches a single Canvas course Page, sanitizes its content, extracts its external links,
+ * and prefetches metadata for any Canvas files referenced inside the page.
+ */
+export async function fetchCoursePageDetail({
+  schoolHost,
+  accessToken,
+  proxyUrl,
+  courseId,
+  pageSlug,
+  parseContentFn,
+  getFirebaseIdToken = null
+}) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const cid = String(courseId || '').trim();
+  const slug = String(pageSlug || '').trim();
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base || !host || !token || !/^\d+$/.test(cid) || !slug) {
+    return {
+      slug,
+      title: 'Course Page',
+      bodyHtml: '',
+      bodyPlain: '',
+      links: [],
+      files: [],
+      htmlUrl: '',
+      error: 'Connect Canvas on this device to view this page, or open it in Canvas.'
+    };
+  }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  try {
+    const pageDto = await canvasGetJson({
+      proxyUrl: base,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/pages/${encodeURIComponent(slug)}`,
+      firebaseAuthHeaders
+    });
+    const title = String(pageDto?.title || slug || 'Course Page').trim().slice(0, 240);
+    const bodyHtml = String(pageDto?.body || '').slice(0, 80000);
+    const htmlUrl = pageDto?.html_url
+      ? String(pageDto.html_url).slice(0, 1000)
+      : `https://${host}/courses/${encodeURIComponent(cid)}/pages/${encodeURIComponent(slug)}`;
+
+    const parsed = typeof parseContentFn === 'function'
+      ? parseContentFn({
+          descriptionHtml: bodyHtml,
+          descriptionPlain: '',
+          attachments: [],
+          schoolHost: host,
+          defaultCourseId: cid
+        })
+      : { plainText: stripHtmlToPlain(bodyHtml), links: [], fileRefs: [] };
+
+    const sourceLabel = `From Page: ${title}`;
+    const enrichedFiles = await Promise.all(
+      (Array.isArray(parsed.fileRefs) ? parsed.fileRefs : []).map(async (ref) => {
+        const fid = String(ref.fileId || '').trim();
+        const fileCid = String(ref.courseId || cid || '').trim();
+        if (!/^\d+$/.test(fid)) return { ...ref, fetchable: false, sourceLabel };
+        const metaPath = /^\d+$/.test(fileCid)
+          ? `/api/v1/courses/${encodeURIComponent(fileCid)}/files/${encodeURIComponent(fid)}`
+          : `/api/v1/files/${encodeURIComponent(fid)}`;
+        try {
+          const meta = await canvasGetJson({
+            proxyUrl: base,
+            schoolHost: host,
+            accessToken: token,
+            pathAndQuery: metaPath,
+            firebaseAuthHeaders
+          });
+          return {
+            ...ref,
+            fileId: fid,
+            courseId: fileCid,
+            displayName: String(meta?.display_name || meta?.filename || ref.displayName || `File ${fid}`).trim(),
+            filename: String(meta?.filename || meta?.display_name || ref.filename || `file-${fid}`).trim(),
+            contentType: String(meta?.['content-type'] || meta?.content_type || ref.contentType || '').trim(),
+            size: Number.isFinite(Number(meta?.size)) ? Number(meta.size) : ref.size,
+            lockedForUser: Boolean(meta?.locked_for_user),
+            fetchable: !meta?.locked_for_user,
+            fetchError: meta?.locked_for_user ? 'This file is locked in Canvas.' : '',
+            sourceLabel
+          };
+        } catch (err) {
+          return {
+            ...ref,
+            fileId: fid,
+            courseId: fileCid,
+            fetchable: false,
+            fetchError: isProxyAllowlistError(err)
+              ? 'File downloads require updating the Cloudflare Worker proxy. Open in Canvas instead.'
+              : err?.message || 'Could not load this file from Canvas.',
+            sourceLabel
+          };
+        }
+      })
+    );
+
+    return {
+      slug,
+      title,
+      updatedAtMillis: parseIsoMillis(pageDto?.updated_at || pageDto?.created_at),
+      bodyHtml,
+      bodyPlain: parsed.plainText || stripHtmlToPlain(bodyHtml),
+      links: parsed.links || [],
+      files: enrichedFiles,
+      htmlUrl,
+      error: ''
+    };
+  } catch (err) {
+    return {
+      slug,
+      title: slug || 'Course Page',
+      bodyHtml: '',
+      bodyPlain: '',
+      links: [],
+      files: [],
+      htmlUrl: `https://${host}/courses/${encodeURIComponent(cid)}/pages/${encodeURIComponent(slug)}`,
+      error: isProxyAllowlistError(err)
+        ? 'Viewing course Pages requires updating the Cloudflare Worker proxy. Open in Canvas instead.'
+        : err?.message || 'Could not load this Canvas page. Open it in Canvas instead.'
+    };
+  }
+}
+
+/**
+ * Lists files from the Canvas course Files tab (read-only, device-only token).
+ * Each file is ready for one-tap instant download and PDF/image preview.
+ */
+export async function fetchCourseFiles({
+  schoolHost,
+  accessToken,
+  proxyUrl,
+  courseId,
+  getFirebaseIdToken = null
+}) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const cid = String(courseId || '').trim();
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base || !host || !token || !/^\d+$/.test(cid)) {
+    return {
+      files: [],
+      proxyNeedsUpdate: false,
+      error: 'Connect Canvas on this device to browse course Files, or open this course in Canvas.'
+    };
+  }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  try {
+    const list = await canvasGetJson({
+      proxyUrl: base,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/files?per_page=100&sort=updated_at&order=desc`,
+      firebaseAuthHeaders
+    });
+    const files = (Array.isArray(list) ? list : [])
+      .filter((f) => f && f.id != null && !f.hidden_for_user)
+      .map((f) => ({
+        fileId: String(f.id),
+        courseId: cid,
+        displayName: String(f.display_name || f.filename || `File ${f.id}`).trim(),
+        filename: String(f.filename || f.display_name || `file-${f.id}`).trim(),
+        contentType: String(f['content-type'] || f.content_type || '').trim(),
+        size: Number.isFinite(Number(f.size)) ? Number(f.size) : null,
+        updatedAtMillis: parseIsoMillis(f.updated_at || f.modified_at || f.created_at),
+        lockedForUser: Boolean(f.locked_for_user),
+        fetchable: !f.locked_for_user,
+        fetchError: f.locked_for_user ? 'This file is locked in Canvas.' : '',
+        sourceLabel: 'Course Files'
+      }));
+    return { files, proxyNeedsUpdate: false, error: '' };
+  } catch (err) {
+    if (isProxyAllowlistError(err)) {
+      return {
+        files: [],
+        proxyNeedsUpdate: true,
+        error: 'Browsing course Files requires updating the Cloudflare Worker proxy. Open this course in Canvas instead.'
+      };
+    }
+    return {
+      files: [],
+      proxyNeedsUpdate: false,
+      error: err?.message || 'Course Files are unavailable for this class in Canvas. Open in Canvas instead.'
+    };
+  }
+}
+

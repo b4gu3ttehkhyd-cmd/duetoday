@@ -17,6 +17,7 @@ export function renderOnboardingWizardModal({
   onSaveReminders
 }) {
   let step = 0; // 0: Canvas choice, 1: Timetable, 2: Reminders, 3: Ready
+  let stepDirection = 'next';
   let savingReminders = false;
   let reminderSavedMsg = '';
   let reminderErrorMsg = '';
@@ -37,7 +38,13 @@ export function renderOnboardingWizardModal({
   const footerHost = el('div', { className: 'row-between', style: { width: '100%', flexWrap: 'wrap', gap: '8px' } });
   const progressHost = el('div', { className: 'onboarding-progress', role: 'progressbar', 'aria-valuemin': '1', 'aria-valuemax': '4' });
 
-  function renderStep() {
+  function renderStep(animateDir = null) {
+    if (animateDir) {
+      stepDirection = animateDir;
+      contentHost.classList.remove('canvas-guide-step-panel', 'is-step-next', 'is-step-prev');
+      void contentHost.offsetWidth;
+      contentHost.classList.add('canvas-guide-step-panel', stepDirection === 'prev' ? 'is-step-prev' : 'is-step-next');
+    }
     progressHost.setAttribute('aria-valuenow', String(step + 1));
     progressHost.replaceChildren(
       el(
@@ -50,8 +57,9 @@ export function renderOnboardingWizardModal({
               type: 'button',
               className: `onboarding-step-pill${idx === step ? ' active' : idx < step ? ' done' : ''}`,
               onClick: () => {
+                const dir = idx >= step ? 'next' : 'prev';
                 step = idx;
-                renderStep();
+                renderStep(dir);
               }
             },
             el('span', { className: 'mono' }, `${idx + 1}`),
@@ -261,7 +269,7 @@ export function renderOnboardingWizardModal({
               className: 'btn btn-outline btn-sm',
               onClick: () => {
                 step -= 1;
-                renderStep();
+                renderStep('prev');
               }
             },
             'Back'
@@ -302,7 +310,7 @@ export function renderOnboardingWizardModal({
                   reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
                 } finally {
                   savingReminders = false;
-                  renderStep();
+                  renderStep('next');
                 }
               }
             },
@@ -317,7 +325,7 @@ export function renderOnboardingWizardModal({
                 className: 'btn btn-primary btn-sm',
                 onClick: () => {
                   step += 1;
-                  renderStep();
+                  renderStep('next');
                 }
               },
               'Next',

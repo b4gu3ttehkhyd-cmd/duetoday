@@ -722,18 +722,23 @@ export function createWheelRubberBandEngine(options = {}) {
  * Attaches Android DueTodayRubberBand overscroll physics to a scroll container
  * and translates its inner content element smoothly via GPU `translate3d`.
  */
-export function attachRubberBandOverscroll(scrollEl, contentEl) {
+export function attachRubberBandOverscroll(scrollEl, contentEl, options = {}) {
   if (!scrollEl || !contentEl) return () => {};
   const existing = activeControllers.get(scrollEl);
   if (existing) {
     existing.destroy();
   }
 
+  const pullToRefreshThresholdPx = Number(options?.pullToRefreshThresholdPx) || 72;
+  const onPullProgress = typeof options?.onPullProgress === 'function' ? options.onPullProgress : null;
+  const onPullRefresh = typeof options?.onPullRefresh === 'function' ? options.onPullRefresh : null;
+
   contentEl.classList.add('rubber-band-list');
 
   let offset = 0;
   let velocity = 0;
   let rawPull = 0;
+  let pullReady = false;
   let isTouching = false;
   let isPulling = false;
   let isDraggingAttr = false;
@@ -1032,9 +1037,11 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
       if ((rawPull > 0 && nextRaw <= 0) || (rawPull < 0 && nextRaw >= 0)) {
         rawPull = 0;
         isPulling = false;
+        pullReady = false;
         velocity = 0;
         setDraggingAttr(false);
         applyTransform(0);
+        if (onPullProgress) onPullProgress({ offset: 0, progress: 0, ready: false });
         return;
       }
       rawPull = nextRaw;
@@ -1047,12 +1054,32 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
     const nextOffset = computeRubberBandOffset(rawPull, scrollEl.clientHeight);
     velocity = (nextOffset - offset) / dt;
     applyTransform(nextOffset);
+    if (onPullProgress) {
+      if (nextOffset > 0 && rawPull > 0) {
+        const progress = Math.min(1, nextOffset / pullToRefreshThresholdPx);
+        pullReady = nextOffset >= pullToRefreshThresholdPx;
+        onPullProgress({ offset: nextOffset, progress, ready: pullReady });
+      } else {
+        pullReady = false;
+        onPullProgress({ offset: 0, progress: 0, ready: false });
+      }
+    }
   };
 
   const onTouchEnd = () => {
     if (!isTouching) return;
     isTouching = false;
     setDraggingAttr(false);
+    const shouldRefresh = pullReady && offset >= pullToRefreshThresholdPx && rawPull > 0;
+    pullReady = false;
+    if (onPullProgress) onPullProgress({ offset: 0, progress: 0, ready: false });
+    if (shouldRefresh && onPullRefresh) {
+      try {
+        onPullRefresh();
+      } catch {
+        // Ignore pull-to-refresh handler errors
+      }
+    }
     if (Math.abs(offset) > 0.1) {
       startTouchReleaseSpring();
     } else {

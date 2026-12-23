@@ -3665,5 +3665,64 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
   return shell;
 }
 
+/**
+ * Compact keyboard shortcuts help popup for Chromebook / laptop users.
+ */
+export function renderKeyboardShortcutsModal({ onClose }) {
+  const groups = [
+    {
+      heading: 'Navigation',
+      items: [
+        { keys: ['1'], label: 'Go to Today' },
+        { keys: ['2'], label: 'Go to Classes' },
+        { keys: ['3'], label: 'Go to Due Dates' },
+        { keys: ['4'], label: 'Go to Focus' },
+        { keys: ['5'], label: 'Go to Notes' },
+        { keys: ['6'], label: 'Go to Account' }
+      ]
+    },
+    {
+      heading: 'Quick Actions',
+      items: [
+        { keys: ['/'], label: 'Search everything' },
+        { keys: ['?'], label: 'Show or hide this shortcuts list' },
+        { keys: ['Esc'], label: 'Close popup, search, or detail view' }
+      ]
+    }
+  ];
+
+  return modalShell(
+    'Keyboard Shortcuts',
+    onClose,
+    [
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.45' } },
+        'Shortcuts work anywhere in your workspace and stay off while typing in text fields.'
+      ),
+      ...groups.map((group) =>
+        el(
+          'div',
+          { className: 'card-subtle stack-sm', style: { gap: '8px' } },
+          el('span', { className: 'eyebrow' }, group.heading),
+          ...group.items.map((row) =>
+            el(
+              'div',
+              { className: 'row-between shortcut-help-row' },
+              el('span', { style: { fontSize: '13.5px' } }, row.label),
+              el(
+                'span',
+                { className: 'row-gap', style: { gap: '4px' } },
+                ...row.keys.map((k) => el('kbd', { className: 'shortcut-kbd mono' }, k))
+              )
+            )
+          )
+        )
+      )
+    ],
+    [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Got it')]
+  );
+}
+
 
 

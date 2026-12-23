@@ -32,11 +32,38 @@ const ALLOWED_CANVAS_PATH_PATTERNS = [
   /^\/api\/v1\/users\/self\/upcoming_events$/,
   /^\/api\/v1\/courses$/,
   /^\/api\/v1\/courses\/\d+\/assignments$/,
+  /^\/api\/v1\/courses\/\d+\/assignments\/\d+$/,
   /^\/api\/v1\/courses\/\d+\/students\/submissions$/,
   /^\/api\/v1\/courses\/\d+\/assignments\/\d+\/submissions\/self$/,
+  /^\/api\/v1\/courses\/\d+\/pages$/,
+  /^\/api\/v1\/courses\/\d+\/pages\/(?!.*\.\.)(?!.*%2[fFeE])[a-zA-Z0-9._~%-]{1,200}$/,
+  /^\/api\/v1\/courses\/\d+\/files$/,
+  /^\/api\/v1\/courses\/\d+\/files\/\d+$/,
+  /^\/api\/v1\/files\/\d+$/,
+  /^\/courses\/\d+\/files\/\d+\/download$/,
+  /^\/files\/\d+\/download$/,
   /^\/api\/v1\/planner\/items$/,
   /^\/api\/v1\/announcements$/
 ];
+
+const CANVAS_FILE_DOWNLOAD_PATH_PATTERNS = [
+  /^\/courses\/\d+\/files\/\d+\/download$/,
+  /^\/files\/\d+\/download$/
+];
+
+function isCanvasFileDownloadPath(pathname) {
+  return CANVAS_FILE_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(String(pathname || '')));
+}
+
+function isAllowedCanvasFileCdnHost(rawHost, canvasHost) {
+  const host = String(rawHost || '').trim().toLowerCase();
+  if (!host) return false;
+  if (host === String(canvasHost || '').trim().toLowerCase()) return true;
+  if (host.endsWith('.canvas-user-content.com')) return true;
+  if (/^instructure-uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  return false;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -68,6 +95,7 @@ const MAX_JWT_LENGTH = 8192;
 const MAX_CANVAS_PATH_LENGTH = 512;
 const MAX_CANVAS_QUERY_LENGTH = 2048;
 const MAX_CANVAS_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_CANVAS_FILE_DOWNLOAD_BYTES = 15 * 1024 * 1024;
 const CANVAS_UPSTREAM_TIMEOUT_MS = 15_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_RATE_BUCKETS = 2048;
@@ -1424,9 +1452,11 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
     return;
   }
 
+  const isFileDownload = isCanvasFileDownloadPath(subPathname);
+  const maxResponseBytes = isFileDownload ? MAX_CANVAS_FILE_DOWNLOAD_BYTES : MAX_CANVAS_RESPONSE_BYTES;
   const targetUrl = `https://${canvasHost}${subPathname}${search || ''}`;
   const forwardHeaders = {
-    Accept: String(req.headers.accept || 'application/json'),
+    Accept: String(req.headers.accept || (isFileDownload ? '*/*' : 'application/json')),
     'Cache-Control': 'no-cache, no-store',
     'User-Agent': 'DueToday-Planner/1.0 (+https://duetodays.com/)'
   };
@@ -1447,15 +1477,30 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
       const location = upstream.headers.get('location') || '';
       try {
         const redirected = new URL(location, targetUrl);
-        if (
+        const redirectHost = redirected.hostname.toLowerCase();
+        const sameHostAllowed =
           redirected.protocol === 'https:' &&
-          redirected.hostname.toLowerCase() === canvasHost &&
+          redirectHost === canvasHost &&
           ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
-          !hasDisallowedQueryToken(redirected.search)
-        ) {
+          !hasDisallowedQueryToken(redirected.search);
+        const signedFileCdnAllowed =
+          isFileDownload &&
+          redirected.protocol === 'https:' &&
+          isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
+          !hasDisallowedQueryToken(redirected.search);
+
+        if (sameHostAllowed || signedFileCdnAllowed) {
+          // Security invariant: NEVER forward the student's Canvas Authorization token on file download redirects.
+          const redirectHeaders = isFileDownload || redirectHost !== canvasHost
+            ? {
+                Accept: forwardHeaders.Accept,
+                'Cache-Control': 'no-cache, no-store',
+                'User-Agent': forwardHeaders['User-Agent']
+              }
+            : forwardHeaders;
           upstream = await fetch(redirected.toString(), {
             method: 'GET',
-            headers: forwardHeaders,
+            headers: redirectHeaders,
             redirect: 'manual',
             signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
           });
@@ -1470,26 +1515,32 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
     }
 
     const declaredLen = Number(upstream.headers.get('content-length') || 0);
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_CANVAS_RESPONSE_BYTES) {
+    if (Number.isFinite(declaredLen) && declaredLen > maxResponseBytes) {
       sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
       return;
     }
 
     const buf = Buffer.from(await upstream.arrayBuffer());
-    if (buf.length > MAX_CANVAS_RESPONSE_BYTES) {
+    if (buf.length > maxResponseBytes) {
       sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
       return;
     }
 
-    res.writeHead(upstream.status, {
-      'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+    const outHeaders = {
+      'Content-Type': upstream.headers.get('content-type') || (isFileDownload ? 'application/octet-stream' : 'application/json; charset=utf-8'),
       'Content-Length': buf.length,
       'Cache-Control': 'private, no-store, no-cache, must-revalidate',
       Pragma: 'no-cache',
       Vary: 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer'
-    });
+    };
+    const contentDisp = upstream.headers.get('content-disposition');
+    if (isFileDownload && contentDisp) {
+      outHeaders['Content-Disposition'] = contentDisp;
+    }
+
+    res.writeHead(upstream.status, outHeaders);
     res.end(buf);
   } catch (err) {
     sendJson(res, 502, { error: `Could not reach ${canvasHost}: ${err.message}` });

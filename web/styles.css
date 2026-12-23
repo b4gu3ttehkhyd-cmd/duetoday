@@ -16016,3 +16016,682 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
     clip-path: none !important;
   }
 }
+
+/* ============================================================================
+ * UX IMPROVEMENTS: HIT TARGETS, GUIDED SETUP, SEARCH, SHORTCUTS,
+ * SKELETONS, PULL-TO-REFRESH, AND CANVAS ASSIGNMENT FILES & PREVIEWS
+ * ============================================================================ */
+
+/* 9. Expanded invisible >= 44x44px hit areas without changing visual size */
+.check-btn,
+.demo-check-btn,
+.icon-btn,
+.note-drag-handle,
+.announcement-dismiss-btn {
+  position: relative;
+  overflow: visible;
+}
+
+.check-btn::after,
+.demo-check-btn::after,
+.icon-btn::after,
+.note-drag-handle::after,
+.announcement-dismiss-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.check-btn {
+  z-index: 2;
+}
+
+/* 3. Polished liquid-glass Undo bar button & slide-up motion */
+.toast-action-btn {
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 0 15px;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.42));
+  transition: transform 0.16s var(--ease-spring), opacity 0.16s ease;
+}
+
+.toast-action-btn:hover {
+  opacity: 0.92;
+}
+
+/* 1. Guided Canvas Setup step dots & directional animations */
+.canvas-guide-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-guide-dot {
+  position: relative;
+  height: 6px;
+  flex: 1;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: var(--outline-variant, rgba(128, 128, 148, 0.28));
+  cursor: pointer;
+  transition: background-color 0.22s ease, transform 0.2s var(--ease-spring);
+}
+
+.canvas-guide-dot::after {
+  content: '';
+  position: absolute;
+  inset: -14px 0;
+}
+
+.canvas-guide-dot.done {
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.canvas-guide-dot.active {
+  background: var(--primary);
+}
+
+@keyframes guideStepNext {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes guideStepPrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.canvas-guide-step-panel.is-step-next {
+  animation: guideStepNext 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.canvas-guide-step-panel.is-step-prev {
+  animation: guideStepPrev 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 2. Helpful empty states */
+.empty-state-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  margin-bottom: 2px;
+}
+
+/* 4. Global Search Everything */
+.rail-search-trigger {
+  width: 100%;
+  justify-content: space-between;
+  margin-top: 12px;
+  margin-bottom: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.mobile-search-trigger {
+  display: inline-flex;
+}
+
+@media (min-width: 860px) {
+  .mobile-search-trigger {
+    display: none;
+  }
+}
+
+.global-search-backdrop {
+  align-items: flex-start;
+  padding-top: max(18px, env(safe-area-inset-top));
+}
+
+@media (min-width: 720px) {
+  .global-search-backdrop {
+    padding-top: 9vh;
+  }
+}
+
+.global-search-sheet {
+  width: 100%;
+  max-width: 600px;
+  max-height: min(78dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.global-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.global-search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.global-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.global-search-results {
+  overflow-y: auto;
+  padding: 2px 2px 4px;
+  max-height: min(60dvh, 500px);
+}
+
+.global-search-group-head {
+  padding: 0 4px;
+}
+
+.global-search-result-btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px 12px;
+  min-height: 50px;
+  border-radius: 14px;
+  gap: 10px;
+  font-weight: 500;
+}
+
+.global-search-result-btn.is-active {
+  border-color: color-mix(in srgb, var(--primary) 60%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.global-search-result-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.global-search-result-title {
+  font-size: 13.5px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-search-result-sub {
+  font-size: 12px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-search-result-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+@keyframes uxFadeRise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.search-results-fade,
+.due-results-fade {
+  animation: uxFadeRise 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 5. Keyboard Shortcuts Help */
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--outline);
+  background: color-mix(in srgb, var(--surface-variant) 72%, transparent);
+  color: var(--ink);
+}
+
+.shortcut-help-row {
+  padding: 4px 0;
+}
+
+/* 6. Skeleton Loading Placeholders */
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -80% 0;
+  }
+}
+
+.skeleton-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle, var(--outline-variant));
+  background: color-mix(in srgb, var(--surface-variant) 68%, transparent);
+}
+
+.skeleton-card.is-compact {
+  padding: 12px 14px;
+}
+
+.skeleton-dot,
+.skeleton-line,
+.skeleton-row {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ink) 8%, transparent) 25%,
+    color-mix(in srgb, var(--ink) 16%, transparent) 50%,
+    color-mix(in srgb, var(--ink) 8%, transparent) 75%
+  );
+  background-size: 240% 100%;
+  animation: skeletonShimmer 1.35s ease-in-out infinite;
+}
+
+.skeleton-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.skeleton-line {
+  height: 12px;
+  border-radius: 8px;
+}
+
+.skeleton-row {
+  height: 48px;
+  width: 100%;
+  border-radius: 14px;
+}
+
+/* 8. Phone Pull-to-Refresh Indicator Pill */
+.workspace-main {
+  position: relative;
+}
+
+.pull-to-refresh-pill {
+  position: sticky;
+  top: 0;
+  left: 50%;
+  z-index: 25;
+  width: max-content;
+  margin: 0 auto -38px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid var(--outline);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(-50%, -12px, 0);
+  transition: opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.pull-to-refresh-pill.is-visible {
+  opacity: 1;
+}
+
+.pull-to-refresh-pill.is-ready {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.pull-to-refresh-pill.is-ready svg {
+  transform: rotate(180deg);
+  transition: transform 0.2s var(--ease-spring);
+}
+
+/* 10. Assignment Rich Description, Files, Links & Preview Sheet */
+.assignment-rich-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.assignment-rich-body p,
+.assignment-rich-body ul,
+.assignment-rich-body ol,
+.assignment-rich-body blockquote,
+.assignment-rich-body h3,
+.assignment-rich-body h4 {
+  margin: 0;
+}
+
+.assignment-rich-body ul,
+.assignment-rich-body ol {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assignment-inline-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.assignment-inline-file-ref {
+  font-weight: 600;
+}
+
+.assignment-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s ease;
+}
+
+.assignment-file-row.is-tappable {
+  cursor: pointer;
+}
+
+.assignment-file-row.is-tappable:hover {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+}
+
+.assignment-file-icon,
+.assignment-link-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+.assignment-file-name {
+  font-size: 13.5px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assignment-file-actions {
+  flex-shrink: 0;
+}
+
+.assignment-file-dl-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.assignment-file-dl-btn.is-downloading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: var(--dl-progress, 35%);
+  background: rgba(255, 255, 255, 0.22);
+  transition: width 0.18s ease-out;
+  pointer-events: none;
+}
+
+.assignment-file-dl-btn.is-downloading svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.assignment-file-fallback {
+  width: 100%;
+  padding-top: 4px;
+}
+
+.assignment-link-card {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px 12px;
+  min-height: 52px;
+  border-radius: 14px;
+  gap: 10px;
+  text-decoration: none;
+}
+
+.assignment-link-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.assignment-link-title {
+  font-size: 13.5px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assignment-link-site {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.assignment-link-ext {
+  color: var(--muted);
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.canvas-preview-sheet {
+  width: min(94vw, 920px);
+  max-width: 920px;
+  height: min(88dvh, 780px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.canvas-preview-stage {
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--outline-variant, var(--outline));
+  background: color-mix(in srgb, var(--surface-variant) 75%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.canvas-preview-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.canvas-preview-pdf {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: #ffffff;
+}
+
+/* 11. In-Assignment Course Pages & Files Slide-In Panel */
+.note-detail-inner {
+  position: relative;
+}
+
+.course-resource-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.assignment-file-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes coursePanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes coursePanelOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+}
+
+.course-resource-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.course-resource-panel.is-entering {
+  animation: coursePanelIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.course-resource-panel.is-closing {
+  animation: coursePanelOut 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.course-panel-header {
+  flex-shrink: 0;
+  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
+  border-bottom: 1px solid var(--border-subtle, var(--outline-variant));
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.course-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+}
+
+.course-page-row {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 11px 13px;
+  min-height: 54px;
+  border-radius: 14px;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-guide-step-panel.is-step-next,
+  .canvas-guide-step-panel.is-step-prev,
+  .search-results-fade,
+  .due-results-fade,
+  .skeleton-dot,
+  .skeleton-line,
+  .skeleton-row,
+  .assignment-file-dl-btn.is-downloading svg,
+  .course-resource-panel.is-entering,
+  .course-resource-panel.is-closing {
+    animation: none !important;
+  }
+
+  .pull-to-refresh-pill,
+  .assignment-file-row,
+  .canvas-guide-dot {
+    transition: none !important;
+  }
+}
+
