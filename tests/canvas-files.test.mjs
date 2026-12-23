@@ -165,12 +165,103 @@ test('Cloudflare Worker Canvas proxy strips Authorization header on signed file 
       });
     }
 
+    // Case 3: Multi-hop redirect chain: Canvas course route -> Canvas verifier route -> Inst-FS CDN (?token=signed-jwt) -> S3 dualstack -> 200 PDF
+    if (urlStr === 'https://hkaa.instructure.com/courses/101/files/777/download?download_frd=1') {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: '/files/777/download?download_frd=1&verifier=short-lived-verifier'
+        }
+      });
+    }
+    if (urlStr === 'https://hkaa.instructure.com/files/777/download?download_frd=1&verifier=short-lived-verifier') {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: 'https://inst-fs-sin-prod.inscloudgate.net/files/777/download?download=1&token=eyJ.instfs.signed'
+        }
+      });
+    }
+    if (urlStr.startsWith('https://inst-fs-sin-prod.inscloudgate.net/files/777/')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: 'https://instructure-uploads-sin.s3.dualstack.ap-southeast-1.amazonaws.com/account_1/777.pdf?X-Amz-Signature=sig'
+        }
+      });
+    }
+    if (urlStr.startsWith('https://instructure-uploads-sin.s3.dualstack.ap-southeast-1.amazonaws.com/')) {
+      return new Response('%PDF-1.7\n%MultiHopPDF\n', {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Length': '22',
+          'Content-Disposition': 'attachment; filename="MultiHop.pdf"'
+        }
+      });
+    }
+
+    // Case 4: Endless redirect loop must fail closed with 502 (never return raw 302)
+    if (urlStr.startsWith('https://hkaa.instructure.com/courses/101/files/888/download')) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://hkaa.instructure.com/files/888/download?download_frd=1' }
+      });
+    }
+    if (urlStr.startsWith('https://hkaa.instructure.com/files/888/download')) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://hkaa.instructure.com/courses/101/files/888/download?download_frd=1' }
+      });
+    }
+
+    // Case 5: CDN redirect trying to echo back the student's Canvas token in query params must be blocked
+    if (urlStr === 'https://hkaa.instructure.com/courses/101/files/666/download?download_frd=1') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://inst-fs-sin-prod.inscloudgate.net/files/666?token=canvas-secret-token-xyz' }
+      });
+    }
+
+    // Case 6: Login redirect on same host returns clear 401
+    if (urlStr === 'https://hkaa.instructure.com/courses/101/files/444/download?download_frd=1') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://hkaa.instructure.com/login/canvas' }
+      });
+    }
+
+    // Case 7: CDN bouncing back to Canvas host must NOT re-attach Authorization
+    if (urlStr === 'https://hkaa.instructure.com/courses/101/files/333/download?download_frd=1') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://cluster42.canvas-user-content.com/files/333/bounce' }
+      });
+    }
+    if (urlStr === 'https://cluster42.canvas-user-content.com/files/333/bounce') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://hkaa.instructure.com/files/333/download?download_frd=1' }
+      });
+    }
+    if (urlStr === 'https://hkaa.instructure.com/files/333/download?download_frd=1') {
+      return new Response('%PDF-1.4\n%Bounce\n', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' }
+      });
+    }
+
     return new Response('Not found', { status: 404 });
   };
 
   try {
     assert.equal(isCanvasFileDownloadPath('/courses/101/files/555/download'), true);
     assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads.s3.amazonaws.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads-sin.s3.dualstack.ap-southeast-1.amazonaws.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('inst-fs-sin-prod.inscloudgate.net', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('cluster42.canvas-user-content.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('evil.canvas-user-content.com.attacker.com', 'hkaa.instructure.com'), false);
+    assert.equal(isAllowedCanvasFileCdnHost('evil-inscloudgate.net', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('drive.google.com', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('docs.google.com', 'hkaa.instructure.com'), false);
 
@@ -187,6 +278,7 @@ test('Cloudflare Worker Canvas proxy strips Authorization header on signed file 
     const pdfRes = await worker.fetch(pdfReq, {});
     assert.equal(pdfRes.status, 200);
     assert.equal(pdfRes.headers.get('Content-Type'), 'application/pdf');
+    assert.match(pdfRes.headers.get('Access-Control-Expose-Headers') || '', /Content-Disposition/);
     const pdfBody = await pdfRes.text();
     assert.ok(pdfBody.startsWith('%PDF-1.4'));
 
@@ -212,17 +304,109 @@ test('Cloudflare Worker Canvas proxy strips Authorization header on signed file 
       false,
       'Canvas token MUST never be sent to Google or third-party hosts'
     );
+
+    // 3. Multi-hop 302 chain through verifier -> Inst-FS (?token=signed-jwt) -> S3 dualstack MUST stream back 200 PDF
+    const multiReq = new Request('https://proxy.duetodays.com/courses/101/files/777/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const multiRes = await worker.fetch(multiReq, {});
+    assert.equal(multiRes.status, 200);
+    assert.equal(multiRes.headers.get('Content-Type'), 'application/pdf');
+    assert.equal(multiRes.headers.get('Content-Disposition'), 'attachment; filename="MultiHop.pdf"');
+    assert.ok((await multiRes.text()).startsWith('%PDF-1.7'));
+    assert.equal(
+      recordedCalls.find((c) => c.url.includes('/files/777/download?download_frd=1&verifier='))?.auth,
+      null,
+      'Authorization MUST be stripped on verifier hop'
+    );
+    assert.equal(
+      recordedCalls.find((c) => c.url.includes('inscloudgate.net'))?.auth,
+      null,
+      'Authorization MUST be stripped before Inst-FS CDN hop'
+    );
+    assert.equal(
+      recordedCalls.find((c) => c.url.includes('instructure-uploads-sin.s3.dualstack'))?.auth,
+      null,
+      'Authorization MUST be stripped before S3 dualstack hop'
+    );
+
+    // 4. Redirect loop MUST stop at MAX_CANVAS_REDIRECT_HOPS and return 502 (never raw 302)
+    const loopReq = new Request('https://proxy.duetodays.com/courses/101/files/888/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const loopRes = await worker.fetch(loopReq, {});
+    assert.equal(loopRes.status, 502);
+    assert.match((await loopRes.json()).error, /Too many Canvas redirects/i);
+
+    // 5. CDN redirect echoing the student's Canvas token MUST be blocked
+    const leakReq = new Request('https://proxy.duetodays.com/courses/101/files/666/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const leakRes = await worker.fetch(leakReq, {});
+    assert.equal(leakRes.status, 502);
+
+    // 6. Login redirect on Canvas host returns clear 401
+    const loginReq = new Request('https://proxy.duetodays.com/courses/101/files/444/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const loginRes = await worker.fetch(loginReq, {});
+    assert.equal(loginRes.status, 401);
+
+    // 7. After leaving canvasHost, bouncing back to canvasHost MUST NOT re-attach Authorization
+    const bounceReq = new Request('https://proxy.duetodays.com/courses/101/files/333/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const bounceRes = await worker.fetch(bounceReq, {});
+    assert.equal(bounceRes.status, 200);
+    assert.equal(
+      recordedCalls.find((c) => c.url === 'https://hkaa.instructure.com/files/333/download?download_frd=1')?.auth,
+      null,
+      'Authorization MUST NOT be re-attached after redirecting off canvasHost'
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('server.mjs Canvas proxy strips Authorization on file download redirects and never stores Canvas token in Firestore', () => {
+test('server.mjs Canvas proxy strips Authorization on file download redirects, follows multi-hop CDN redirects, streams files, and never stores Canvas token in Firestore', () => {
   const serverSrc = fs.readFileSync(path.join(REPO_ROOT, 'server.mjs'), 'utf8');
   const firebaseSrc = fs.readFileSync(path.join(REPO_ROOT, 'web/js/firebase.js'), 'utf8');
 
   assert.ok(serverSrc.includes('/courses\\/\\d+\\/files\\/\\d+\\/download$/'));
   assert.match(serverSrc, /isAllowedCanvasFileCdnHost/);
+  assert.match(serverSrc, /inscloudgate\\\.net/);
+  assert.match(serverSrc, /MAX_CANVAS_REDIRECT_HOPS/);
+  assert.match(serverSrc, /upstream\.body\.getReader\(\)/);
   assert.match(serverSrc, /NEVER forward the student's Canvas Authorization token on file download redirects/);
   assert.doesNotMatch(firebaseSrc, /accessToken\s*:\s*conn\.accessToken/);
 });

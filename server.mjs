@@ -51,17 +51,38 @@ const CANVAS_FILE_DOWNLOAD_PATH_PATTERNS = [
   /^\/files\/\d+\/download$/
 ];
 
+const CANVAS_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_CANVAS_REDIRECT_HOPS = 5;
+
 function isCanvasFileDownloadPath(pathname) {
   return CANVAS_FILE_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(String(pathname || '')));
 }
 
 function isAllowedCanvasFileCdnHost(rawHost, canvasHost) {
   const host = String(rawHost || '').trim().toLowerCase();
-  if (!host) return false;
+  if (!host || host.includes('..')) return false;
   if (host === String(canvasHost || '').trim().toLowerCase()) return true;
-  if (host.endsWith('.canvas-user-content.com')) return true;
-  if (/^instructure-uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
-  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.canvas-user-content\.com$/.test(host)) return true;
+  if (/^inst-fs[a-z0-9-]*\.inscloudgate\.net$/.test(host)) return true;
+  if (/^instructure-uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  return false;
+}
+
+function redirectLeaksCanvasToken(searchParams, authHeader) {
+  if (!searchParams) return false;
+  const rawToken = String(authHeader || '').replace(/^bearer\s+/i, '').trim();
+  for (const [key, value] of searchParams.entries()) {
+    const lowerKey = String(key || '').trim().toLowerCase();
+    if (lowerKey === 'access_token' || lowerKey === 'authorization') {
+      return true;
+    }
+    if (rawToken && value) {
+      if (value === rawToken || (rawToken.length >= 12 && value.includes(rawToken))) {
+        return true;
+      }
+    }
+  }
   return false;
 }
 
@@ -1466,69 +1487,104 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
   }
 
   try {
-    let upstream = await fetch(targetUrl, {
-      method: 'GET',
-      headers: forwardHeaders,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
-    });
+    let currentUrl = targetUrl;
+    let hasLeftCanvasHost = false;
+    let canSendAuth = Boolean(forwardHeaders.Authorization);
+    let upstream = null;
+    let hops = 0;
 
-    if (upstream.status >= 300 && upstream.status < 400) {
+    while (true) {
+      // Security invariant: NEVER forward the student's Canvas Authorization token on file download redirects to external hosts or verifier hops.
+      const hopHeaders = {
+        Accept: forwardHeaders.Accept,
+        'Cache-Control': 'no-cache, no-store',
+        'User-Agent': forwardHeaders['User-Agent']
+      };
+      if (canSendAuth && !hasLeftCanvasHost && forwardHeaders.Authorization) {
+        hopHeaders.Authorization = forwardHeaders.Authorization;
+      }
+
+      upstream = await fetch(currentUrl, {
+        method: 'GET',
+        headers: hopHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
+      });
+
+      if (!CANVAS_REDIRECT_STATUSES.has(upstream.status)) {
+        break;
+      }
+
+      if (hops >= MAX_CANVAS_REDIRECT_HOPS) {
+        await upstream.body?.cancel?.().catch(() => {});
+        sendJson(res, 502, { error: 'Too many Canvas redirects while downloading file.' });
+        return;
+      }
+
       const location = upstream.headers.get('location') || '';
-      try {
-        const redirected = new URL(location, targetUrl);
-        const redirectHost = redirected.hostname.toLowerCase();
-        const sameHostAllowed =
-          redirected.protocol === 'https:' &&
-          redirectHost === canvasHost &&
-          ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
-          !hasDisallowedQueryToken(redirected.search);
-        const signedFileCdnAllowed =
-          isFileDownload &&
-          redirected.protocol === 'https:' &&
-          isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
-          !hasDisallowedQueryToken(redirected.search);
+      await upstream.body?.cancel?.().catch(() => {});
+      if (!location.trim()) {
+        sendJson(res, 502, { error: 'Invalid Canvas redirect response.' });
+        return;
+      }
 
-        if (sameHostAllowed || signedFileCdnAllowed) {
-          // Security invariant: NEVER forward the student's Canvas Authorization token on file download redirects.
-          const redirectHeaders = isFileDownload || redirectHost !== canvasHost
-            ? {
-                Accept: forwardHeaders.Accept,
-                'Cache-Control': 'no-cache, no-store',
-                'User-Agent': forwardHeaders['User-Agent']
-              }
-            : forwardHeaders;
-          upstream = await fetch(redirected.toString(), {
-            method: 'GET',
-            headers: redirectHeaders,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
-          });
-        } else {
-          sendJson(res, 502, { error: 'Blocked cross-domain Canvas redirect.' });
-          return;
-        }
+      let redirected;
+      try {
+        redirected = new URL(location, currentUrl);
       } catch {
         sendJson(res, 502, { error: 'Invalid Canvas redirect response.' });
         return;
       }
+
+      const redirectHost = redirected.hostname.toLowerCase();
+      if (redirected.protocol !== 'https:') {
+        sendJson(res, 502, { error: 'Blocked insecure Canvas redirect.' });
+        return;
+      }
+
+      if (redirectHost === canvasHost && /^\/login\b/i.test(redirected.pathname)) {
+        sendJson(res, 401, {
+          error: 'Canvas could not authorize this file download. Check your access token or open the file in Canvas.'
+        });
+        return;
+      }
+
+      const sameHostAllowed =
+        redirectHost === canvasHost &&
+        ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
+        !hasDisallowedQueryToken(redirected.search);
+      const signedFileCdnAllowed =
+        isFileDownload &&
+        redirectHost !== canvasHost &&
+        isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
+        !redirectLeaksCanvasToken(redirected.searchParams, auth);
+
+      if (!sameHostAllowed && !signedFileCdnAllowed) {
+        sendJson(res, 502, { error: 'Blocked cross-domain Canvas redirect.' });
+        return;
+      }
+
+      if (redirectHost !== canvasHost) {
+        hasLeftCanvasHost = true;
+        canSendAuth = false;
+      } else if (isFileDownload && redirected.searchParams.has('verifier')) {
+        canSendAuth = false;
+      }
+
+      currentUrl = redirected.toString();
+      hops += 1;
     }
 
     const declaredLen = Number(upstream.headers.get('content-length') || 0);
     if (Number.isFinite(declaredLen) && declaredLen > maxResponseBytes) {
+      await upstream.body?.cancel?.().catch(() => {});
       sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
       return;
     }
 
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    if (buf.length > maxResponseBytes) {
-      sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
-      return;
-    }
-
+    const contentEncoding = upstream.headers.get('content-encoding');
     const outHeaders = {
       'Content-Type': upstream.headers.get('content-type') || (isFileDownload ? 'application/octet-stream' : 'application/json; charset=utf-8'),
-      'Content-Length': buf.length,
       'Cache-Control': 'private, no-store, no-cache, must-revalidate',
       Pragma: 'no-cache',
       Vary: 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth',
@@ -1540,6 +1596,56 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
       outHeaders['Content-Disposition'] = contentDisp;
     }
 
+    if (isFileDownload && upstream.ok && upstream.body && typeof upstream.body.getReader === 'function') {
+      if (!contentEncoding && Number.isFinite(declaredLen) && declaredLen > 0) {
+        outHeaders['Content-Length'] = declaredLen;
+      }
+      res.writeHead(upstream.status, outHeaders);
+      res.flushHeaders?.();
+      const reader = upstream.body.getReader();
+      let totalSent = 0;
+      try {
+        while (true) {
+          if (res.destroyed) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          totalSent += value.byteLength;
+          if (totalSent > maxResponseBytes) {
+            await reader.cancel().catch(() => {});
+            if (!res.writableEnded) res.destroy(new Error('Canvas response exceeded maximum allowed size.'));
+            return;
+          }
+          if (!res.write(Buffer.from(value)) && !res.destroyed) {
+            await new Promise((resolve) => {
+              const onDone = () => {
+                res.off('drain', onDone);
+                res.off('close', onDone);
+                resolve();
+              };
+              res.once('drain', onDone);
+              res.once('close', onDone);
+            });
+          }
+        }
+        if (!res.writableEnded) res.end();
+      } catch {
+        await reader.cancel().catch(() => {});
+        if (!res.writableEnded) res.destroy();
+      }
+      return;
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > maxResponseBytes) {
+      sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
+      return;
+    }
+
+    outHeaders['Content-Length'] = buf.length;
     res.writeHead(upstream.status, outHeaders);
     res.end(buf);
   } catch (err) {
