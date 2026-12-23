@@ -1,12 +1,12 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import {
   courseColor,
   formatCountdownBadge,
   formatDueDateWithRelative,
-  formatMinuteRange,
+  formatTimeRange,
   fullDayLabel,
   isItemDone
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 
 /**
  * Queries assignments, classes, announcements, and notes together, grouped by type.
@@ -224,7 +224,7 @@ export function renderWorkspaceSearchModal({
           const s = entry.session;
           title = s.className || 'Class session';
           const day = fullDayLabel(s.dayOfWeek);
-          const time = formatMinuteRange(s.startMinuteOfDay, s.endMinuteOfDay);
+          const time = formatTimeRange(s.startMinuteOfDay, s.endMinuteOfDay);
           subtitle = [day, time, s.room].filter(Boolean).join(' · ');
           badge = s.room || day.slice(0, 3);
           dotColor = courseColor(s.colorIndex ?? 0);

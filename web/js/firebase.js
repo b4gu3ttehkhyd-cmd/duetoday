@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys, normalizePresenceRecord } from './formatters.js?v=33';
+import { canonicalAcademicKeys, normalizePresenceRecord } from './formatters.js?v=34';
 import {
   combineDateAndMinute,
   computeNextTriggerMillis,

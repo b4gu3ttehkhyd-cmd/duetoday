@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=33';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=34';
 import {
   safeJsonParse
 } from './security-utils.js?v=2';

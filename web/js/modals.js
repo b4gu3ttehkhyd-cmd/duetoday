@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=87';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
 import { handleTermsLinkClick } from './terms-modal.js?v=2';
 import {
@@ -10,7 +10,7 @@ import {
   isPresenceRecordOnline,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import { resizeImageFileToAttachment } from './image-upload.js?v=1';
 import {
   buildReminderPayloadFromDraft,
@@ -3691,7 +3691,7 @@ export function renderKeyboardShortcutsModal({ onClose }) {
     }
   ];
 
-  return modalShell(
+  return createModalShell(
     'Keyboard Shortcuts',
     onClose,
     [

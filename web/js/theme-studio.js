@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import { notifyLiquidGlassLayout, setLiquidGlassPalette } from './liquid-glass-nav.js?v=121';
 
 const STORAGE_KEY = 'duetoday_color_studio_v1';

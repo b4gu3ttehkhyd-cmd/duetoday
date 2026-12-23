@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 
 /**
  * Guided Onboarding Wizard for first-time (or returning) students.
