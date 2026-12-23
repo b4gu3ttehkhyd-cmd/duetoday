@@ -147,7 +147,7 @@ import {
   loadSavedCanvasConnection,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=57';
+} from './canvas.js?v=58';
 import { renderCanvasConnectModal } from './canvas-modal.js?v=63';
 import {
   FOCUS_MODES,
@@ -185,7 +185,7 @@ import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import {
   renderAssignmentDetailScreen,
   renderCanvasFilePreviewModal
-} from './assignment-detail.js?v=7';
+} from './assignment-detail.js?v=8';
 import { parseSafeAssignmentContent } from './assignment-content.js?v=2';
 import { renderWorkspaceSearchModal } from './workspace-search.js?v=3';
 import {
@@ -1097,6 +1097,7 @@ async function openCourseResourcePanel(mode) {
     courseId,
     pages: null,
     pagesLoading: false,
+    pagesDisabled: false,
     pagesError: '',
     pagesSearch: '',
     activePageSlug: '',
@@ -1106,6 +1107,7 @@ async function openCourseResourcePanel(mode) {
     activePageError: '',
     files: null,
     filesLoading: false,
+    filesDisabled: false,
     filesError: '',
     filesSearch: ''
   };
@@ -1126,6 +1128,7 @@ async function openCourseResourcePanel(mode) {
         courseId,
         pages: null,
         pagesLoading: false,
+        pagesDisabled: false,
         pagesError: '',
         pagesSearch: '',
         activePageSlug: '',
@@ -1135,6 +1138,7 @@ async function openCourseResourcePanel(mode) {
         activePageError: '',
         files: null,
         filesLoading: false,
+        filesDisabled: false,
         filesError: '',
         filesSearch: ''
       };
@@ -1161,6 +1165,7 @@ async function openCourseResourcePanel(mode) {
 
   if (mode === 'pages' && panel.pages === null && !panel.pagesLoading) {
     panel.pagesLoading = true;
+    panel.pagesDisabled = false;
     panel.pagesError = '';
     state.detailCoursePanel = panel;
     render();
@@ -1175,6 +1180,7 @@ async function openCourseResourcePanel(mode) {
     state.detailCoursePanel = {
       ...state.detailCoursePanel,
       pagesLoading: false,
+      pagesDisabled: Boolean(res.disabled),
       pages: res.pages || [],
       pagesError: res.error || ''
     };
@@ -1184,6 +1190,7 @@ async function openCourseResourcePanel(mode) {
 
   if (mode === 'files' && panel.files === null && !panel.filesLoading) {
     panel.filesLoading = true;
+    panel.filesDisabled = false;
     panel.filesError = '';
     state.detailCoursePanel = panel;
     render();
@@ -1198,6 +1205,7 @@ async function openCourseResourcePanel(mode) {
     state.detailCoursePanel = {
       ...state.detailCoursePanel,
       filesLoading: false,
+      filesDisabled: Boolean(res.disabled),
       files: res.files || [],
       filesError: res.error || ''
     };

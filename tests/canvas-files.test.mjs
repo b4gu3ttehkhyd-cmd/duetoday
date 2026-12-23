@@ -707,3 +707,86 @@ test('Cloudflare Worker allowlists course Pages & Files and blocks path traversa
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Course Pages & Files treat HTTP 404 as disabled tab instead of sync error while keeping real errors for other failures', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/health')) {
+      return new Response(JSON.stringify({ ok: true, canvasAuthHeader: true }), { status: 200 });
+    }
+    if (u.includes('/courses/303/pages?') || u.includes('/courses/303/files?')) {
+      return new Response(JSON.stringify({ message: 'That page has been disabled for this course' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    if (u.includes('/courses/404/pages?')) {
+      return new Response('Not Found', { status: 404 });
+    }
+    if (u.includes('/courses/500/pages?') || u.includes('/courses/500/files?')) {
+      return new Response(JSON.stringify({ error: 'Upstream Canvas timeout' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return new Response('Unexpected', { status: 502 });
+  };
+
+  try {
+    const disabledPages = await fetchCoursePages({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: 'student-token',
+      proxyUrl: 'https://proxy.duetodays.com',
+      courseId: '303',
+      getFirebaseIdToken: async () => 'mock-id-token'
+    });
+    assert.equal(disabledPages.disabled, true);
+    assert.equal(disabledPages.error, '');
+    assert.deepEqual(disabledPages.pages, []);
+
+    const disabledPlain404Pages = await fetchCoursePages({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: 'student-token',
+      proxyUrl: 'https://proxy.duetodays.com',
+      courseId: '404',
+      getFirebaseIdToken: async () => 'mock-id-token'
+    });
+    assert.equal(disabledPlain404Pages.disabled, true);
+    assert.equal(disabledPlain404Pages.error, '');
+
+    const disabledFiles = await fetchCourseFiles({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: 'student-token',
+      proxyUrl: 'https://proxy.duetodays.com',
+      courseId: '303',
+      getFirebaseIdToken: async () => 'mock-id-token'
+    });
+    assert.equal(disabledFiles.disabled, true);
+    assert.equal(disabledFiles.error, '');
+    assert.deepEqual(disabledFiles.files, []);
+
+    const failedPages = await fetchCoursePages({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: 'student-token',
+      proxyUrl: 'https://proxy.duetodays.com',
+      courseId: '500',
+      getFirebaseIdToken: async () => 'mock-id-token'
+    });
+    assert.equal(failedPages.disabled, false);
+    assert.equal(failedPages.error, 'Upstream Canvas timeout');
+
+    const failedFiles = await fetchCourseFiles({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: 'student-token',
+      proxyUrl: 'https://proxy.duetodays.com',
+      courseId: '500',
+      getFirebaseIdToken: async () => 'mock-id-token'
+    });
+    assert.equal(failedFiles.disabled, false);
+    assert.equal(failedFiles.error, 'Upstream Canvas timeout');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

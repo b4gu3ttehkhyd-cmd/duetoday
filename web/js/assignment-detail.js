@@ -475,6 +475,47 @@ function renderCourseResourcePanel({
             el('div', { className: 'skeleton-row' })
           )
         );
+      } else if (coursePanel.pagesDisabled) {
+        bodyNodes.push(
+          el(
+            'div',
+            { className: `empty-state${fadeClass}` },
+            el('span', { className: 'empty-state-icon', 'aria-hidden': 'true' }, icon('notes', 22)),
+            el('strong', { className: 'heading-sm' }, "This class doesn't use Pages in Canvas"),
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '13.5px', maxWidth: '360px' } },
+              "Your teacher hasn't turned on Pages for this class. Check the Files tab instead."
+            ),
+            el(
+              'div',
+              { className: 'row-wrap', style: { justifyContent: 'center', gap: '8px', marginTop: '4px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => onSwitchMode?.('files')
+                },
+                icon('paperclip', 15),
+                'Switch to Files'
+              ),
+              isSafeExternalUrl(pagesCanvasUrl)
+                ? el(
+                    'a',
+                    {
+                      href: pagesCanvasUrl,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'btn btn-outline btn-sm'
+                    },
+                    icon('external', 15),
+                    'Open in Canvas'
+                  )
+                : null
+            )
+          )
+        );
       } else if (coursePanel.pagesError) {
         bodyNodes.push(
           el(
@@ -605,6 +646,47 @@ function renderCourseResourcePanel({
           el('div', { className: 'skeleton-row' }),
           el('div', { className: 'skeleton-row' }),
           el('div', { className: 'skeleton-row' })
+        )
+      );
+    } else if (coursePanel.filesDisabled) {
+      bodyNodes.push(
+        el(
+          'div',
+          { className: `empty-state${fadeClass}` },
+          el('span', { className: 'empty-state-icon', 'aria-hidden': 'true' }, icon('paperclip', 22)),
+          el('strong', { className: 'heading-sm' }, "This class doesn't use Files in Canvas"),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px', maxWidth: '360px' } },
+            "Your teacher hasn't turned on Files for this class. Check the Pages tab instead."
+          ),
+          el(
+            'div',
+            { className: 'row-wrap', style: { justifyContent: 'center', gap: '8px', marginTop: '4px' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => onSwitchMode?.('pages')
+              },
+              icon('notes', 15),
+              'Switch to Pages'
+            ),
+            isSafeExternalUrl(filesCanvasUrl)
+              ? el(
+                  'a',
+                  {
+                    href: filesCanvasUrl,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'btn btn-outline btn-sm'
+                  },
+                  icon('external', 15),
+                  'Open in Canvas'
+                )
+              : null
+          )
         )
       );
     } else if (coursePanel.filesError) {
