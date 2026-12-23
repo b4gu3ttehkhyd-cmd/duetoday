@@ -4,7 +4,7 @@ import {
   normalizeWheelDelta,
   resolveHorizontalContainerWheelDelta,
   stepCriticallyDamped
-} from './wheel-scroll.js?v=3';
+} from './wheel-scroll.js?v=4';
 import { createWheelInputClassifier } from './rubber-band.js?v=2';
 
 /**

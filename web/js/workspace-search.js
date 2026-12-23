@@ -92,7 +92,7 @@ export function renderWorkspaceSearchModal({
     id: 'global-search-input',
     className: 'input global-search-input',
     type: 'search',
-    placeholder: 'Search assignments, classes, announcements, and notes…',
+    placeholder: 'Search tasks, classes, notes…',
     'aria-label': 'Search everything in DueToday',
     autocomplete: 'off',
     value: query
@@ -333,7 +333,7 @@ export function renderWorkspaceSearchModal({
     },
     el(
       'div',
-      { className: 'modal-sheet global-search-sheet' },
+      { className: 'modal-sheet modal-sheet-structured global-search-sheet' },
       el(
         'div',
         { className: 'global-search-bar' },

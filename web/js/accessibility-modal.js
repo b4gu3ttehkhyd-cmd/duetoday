@@ -168,7 +168,7 @@ export function openAccessibilityModal({
   const sheet = el(
     'div',
     {
-      className: 'modal-sheet privacy-modal-sheet',
+      className: 'modal-sheet modal-sheet-privacy',
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': headingId,

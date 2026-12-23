@@ -20,6 +20,7 @@ import {
 } from '../web/js/canvas.js';
 import worker, {
   isAllowedCanvasFileCdnHost,
+  isAllowedCanvasFileCdnUrl,
   isCanvasFileDownloadPath,
   resetRateLimitsForTest
 } from '../cloudflare-worker/worker.js';
@@ -251,17 +252,57 @@ test('Cloudflare Worker Canvas proxy strips Authorization header on signed file 
       });
     }
 
+    // Case 8: Non-download Canvas API endpoint redirecting to Instructure CDN MUST still be blocked
+    if (urlStr === 'https://hkaa.instructure.com/api/v1/courses') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://cdn.inst-fs-syd-prod.inscloudgate.net/files/777?token=eyJ.signed' }
+      });
+    }
+
+    // Case 9: Direct redirect to cdn.inst-fs-syd-prod.inscloudgate.net (multi-level inscloudgate subdomain)
+    if (urlStr === 'https://hkaa.instructure.com/courses/101/files/778/download?download_frd=1') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://cdn.inst-fs-syd-prod.inscloudgate.net/e82a158c/handout.pdf?token=eyJ.cdn.signed' }
+      });
+    }
+    if (urlStr.startsWith('https://cdn.inst-fs-syd-prod.inscloudgate.net/e82a158c/')) {
+      return new Response('%PDF-1.7\n%CdnInstFs\n', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf', 'Content-Length': '20' }
+      });
+    }
+
     return new Response('Not found', { status: 404 });
   };
 
   try {
     assert.equal(isCanvasFileDownloadPath('/courses/101/files/555/download'), true);
     assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads.s3.amazonaws.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads-apse1.s3.amazonaws.com', 'hkaa.instructure.com'), true);
     assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads-sin.s3.dualstack.ap-southeast-1.amazonaws.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('instructure-uploads-apse2.s3-accelerate.amazonaws.com', 'hkaa.instructure.com'), true);
     assert.equal(isAllowedCanvasFileCdnHost('inst-fs-sin-prod.inscloudgate.net', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('cdn.inst-fs-syd-prod.inscloudgate.net', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('cdn.inst-fs-iad-prod.inscloudgate.net', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('inst-fs-syd-prod.s3.ap-southeast-2.amazonaws.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('files.instructure-uploads.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('cdn.instructuremedia.com', 'hkaa.instructure.com'), true);
+    assert.equal(isAllowedCanvasFileCdnHost('notorious-prod-apse1.s3.amazonaws.com', 'hkaa.instructure.com'), true);
     assert.equal(isAllowedCanvasFileCdnHost('cluster42.canvas-user-content.com', 'hkaa.instructure.com'), true);
+    assert.equal(
+      isAllowedCanvasFileCdnUrl(new URL('https://s3.ap-southeast-1.amazonaws.com/instructure-uploads-apse1/attachments/555/file.pdf'), 'hkaa.instructure.com'),
+      true
+    );
+    assert.equal(
+      isAllowedCanvasFileCdnUrl(new URL('https://s3.amazonaws.com/attacker-bucket/secret.pdf'), 'hkaa.instructure.com'),
+      false
+    );
+    assert.equal(isAllowedCanvasFileCdnHost('attacker.s3.amazonaws.com', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('evil.canvas-user-content.com.attacker.com', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('evil-inscloudgate.net', 'hkaa.instructure.com'), false);
+    assert.equal(isAllowedCanvasFileCdnHost('inscloudgate.net.attacker.com', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('drive.google.com', 'hkaa.instructure.com'), false);
     assert.equal(isAllowedCanvasFileCdnHost('docs.google.com', 'hkaa.instructure.com'), false);
 
@@ -392,6 +433,38 @@ test('Cloudflare Worker Canvas proxy strips Authorization header on signed file 
       recordedCalls.find((c) => c.url === 'https://hkaa.instructure.com/files/333/download?download_frd=1')?.auth,
       null,
       'Authorization MUST NOT be re-attached after redirecting off canvasHost'
+    );
+
+    // 8. Non-download API route redirecting to Instructure CDN MUST still be blocked (502)
+    const apiRedirectReq = new Request('https://proxy.duetodays.com/api/v1/courses', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const apiRedirectRes = await worker.fetch(apiRedirectReq, {});
+    assert.equal(apiRedirectRes.status, 502);
+
+    // 9. File download redirecting to cdn.inst-fs-syd-prod.inscloudgate.net MUST succeed with Authorization stripped
+    const cdnInstFsReq = new Request('https://proxy.duetodays.com/courses/101/files/778/download?download_frd=1', {
+      method: 'GET',
+      headers: {
+        Origin: 'https://duetodays.com',
+        'X-Firebase-Auth': `Bearer ${firebaseToken}`,
+        'X-Canvas-Host': 'hkaa.instructure.com',
+        Authorization: 'Bearer canvas-secret-token-xyz'
+      }
+    });
+    const cdnInstFsRes = await worker.fetch(cdnInstFsReq, {});
+    assert.equal(cdnInstFsRes.status, 200);
+    assert.ok((await cdnInstFsRes.text()).startsWith('%PDF-1.7'));
+    assert.equal(
+      recordedCalls.find((c) => c.url.startsWith('https://cdn.inst-fs-syd-prod.inscloudgate.net/e82a158c/'))?.auth,
+      null,
+      'Authorization MUST be stripped before cdn.inst-fs-* hop'
     );
   } finally {
     globalThis.fetch = originalFetch;

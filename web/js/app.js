@@ -119,16 +119,16 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=109';
+} from './modals.js?v=110';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
 import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=4';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=20';
-import { renderOnboardingWizardModal } from './onboarding.js?v=3';
+} from './accessibility-modal.js?v=5';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=21';
+import { renderOnboardingWizardModal } from './onboarding.js?v=4';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -148,7 +148,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=57';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=62';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=63';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -172,7 +172,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=3';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=4';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -185,9 +185,9 @@ import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import {
   renderAssignmentDetailScreen,
   renderCanvasFilePreviewModal
-} from './assignment-detail.js?v=5';
+} from './assignment-detail.js?v=6';
 import { parseSafeAssignmentContent } from './assignment-content.js?v=2';
-import { renderWorkspaceSearchModal } from './workspace-search.js?v=2';
+import { renderWorkspaceSearchModal } from './workspace-search.js?v=3';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,

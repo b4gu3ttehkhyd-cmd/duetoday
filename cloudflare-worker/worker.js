@@ -57,6 +57,9 @@ const FILE_DOWNLOAD_PATH_PATTERNS = [
 
 const CANVAS_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_CANVAS_REDIRECT_HOPS = 5;
+const SAME_HOST_FILE_DOWNLOAD_PATH_RE = /^\/(?:(?:courses|users|groups|accounts)\/\d+\/)?files\/\d+\/download$/;
+const S3_ENDPOINT_HOST_RE = /^s3(?:-accelerate)?(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+const INSTRUCTURE_S3_BUCKET_PATH_RE = /^\/(?:instructure-uploads|inst-fs|canvas-[a-z0-9-]*uploads|notorious-prod)[a-z0-9-]*\//i;
 
 function isCanvasFileDownloadPath(pathname) {
   return FILE_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(String(pathname || '')));
@@ -67,9 +70,23 @@ function isAllowedCanvasFileCdnHost(rawHost, canvasHost) {
   if (!host || host.includes('..')) return false;
   if (host === String(canvasHost || '').trim().toLowerCase()) return true;
   if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.canvas-user-content\.com$/.test(host)) return true;
-  if (/^inst-fs[a-z0-9-]*\.inscloudgate\.net$/.test(host)) return true;
-  if (/^instructure-uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
-  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.inscloudgate\.net$/.test(host)) return true;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.instructure-uploads\.com$/.test(host)) return true;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.instructuremedia\.com$/.test(host)) return true;
+  if (/^instructure-uploads[a-z0-9-]*\.s3(?:-accelerate)?(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^inst-fs[a-z0-9-]*\.s3(?:-accelerate)?(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:-accelerate)?(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^notorious-prod[a-z0-9-]*\.s3(?:-accelerate)?(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  return false;
+}
+
+function isAllowedCanvasFileCdnUrl(urlObj, canvasHost) {
+  if (!urlObj || urlObj.protocol !== 'https:') return false;
+  const host = String(urlObj.hostname || '').trim().toLowerCase();
+  if (isAllowedCanvasFileCdnHost(host, canvasHost)) return true;
+  if (S3_ENDPOINT_HOST_RE.test(host) && INSTRUCTURE_S3_BUCKET_PATH_RE.test(String(urlObj.pathname || ''))) {
+    return true;
+  }
   return false;
 }
 
@@ -1030,12 +1047,13 @@ export default {
 
         const sameHostAllowed =
           redirectHost === canvasHost &&
-          ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
+          (ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) ||
+            (isFileDownload && SAME_HOST_FILE_DOWNLOAD_PATH_RE.test(redirected.pathname))) &&
           !hasDisallowedQueryToken(redirected.searchParams);
         const signedFileCdnAllowed =
           isFileDownload &&
           redirectHost !== canvasHost &&
-          isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
+          isAllowedCanvasFileCdnUrl(redirected, canvasHost) &&
           !redirectLeaksCanvasToken(redirected.searchParams, auth);
 
         if (!sameHostAllowed && !signedFileCdnAllowed) {
@@ -1087,6 +1105,7 @@ export {
   isAllowedCanvasHost,
   isCanvasFileDownloadPath,
   isAllowedCanvasFileCdnHost,
+  isAllowedCanvasFileCdnUrl,
   isAllowedFirebaseAppId,
   verifyFirebaseIdToken,
   verifyClientAttestationForAppCheck,

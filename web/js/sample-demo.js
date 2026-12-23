@@ -1953,10 +1953,10 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         },
         el(
           'div',
-          { className: 'modal-sheet' },
+          { className: 'modal-sheet modal-sheet-structured' },
           el(
             'div',
-            { className: 'row-between' },
+            { className: 'row-between modal-header' },
             el('span', { className: 'badge badge-neutral' }, `${selectedItem.courseCode} · ${selectedItem.course}`),
             el(
               'button',
@@ -1972,26 +1972,30 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               icon('close', 20)
             )
           ),
-          el('h2', { className: 'heading-md' }, selectedItem.title),
           el(
             'div',
-            { className: 'demo-detail-modal-meta' },
-            el('span', { className: 'badge badge-primary' }, selectedItem.done ? 'Completed' : selectedItem.badgeText),
-            el('span', { className: 'badge badge-neutral mono' }, selectedItem.points),
-            selectedItem.score ? el('span', { className: 'badge badge-tertiary mono' }, `Score: ${selectedItem.score}`) : null
+            { className: 'modal-body' },
+            el('h2', { className: 'heading-md' }, selectedItem.title),
+            el(
+              'div',
+              { className: 'demo-detail-modal-meta' },
+              el('span', { className: 'badge badge-primary' }, selectedItem.done ? 'Completed' : selectedItem.badgeText),
+              el('span', { className: 'badge badge-neutral mono' }, selectedItem.points),
+              selectedItem.score ? el('span', { className: 'badge badge-tertiary mono' }, `Score: ${selectedItem.score}`) : null
+            ),
+            el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } }, selectedItem.desc),
+            selectedItem.feedback
+              ? el(
+                  'div',
+                  { className: 'info-callout' },
+                  el('strong', {}, 'Teacher Feedback (Example)'),
+                  el('span', {}, selectedItem.feedback)
+                )
+              : null
           ),
-          el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } }, selectedItem.desc),
-          selectedItem.feedback
-            ? el(
-                'div',
-                { className: 'info-callout' },
-                el('strong', {}, 'Teacher Feedback (Example)'),
-                el('span', {}, selectedItem.feedback)
-              )
-            : null,
           el(
             'div',
-            { className: 'row-wrap', style: { justifyContent: 'flex-end', gap: '8px', marginTop: '4px' } },
+            { className: 'modal-footer row-wrap' },
             el(
               'button',
               {
@@ -2042,10 +2046,10 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         },
         el(
           'div',
-          { className: 'modal-sheet' },
+          { className: 'modal-sheet modal-sheet-structured' },
           el(
             'div',
-            { className: 'row-between' },
+            { className: 'row-between modal-header' },
             el('span', { className: 'badge badge-neutral' }, `${selectedAnn.courseName} · ${selectedAnn.postedLabel}`),
             el(
               'button',
@@ -2061,12 +2065,16 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               icon('close', 20)
             )
           ),
-          el('h2', { className: 'heading-md' }, selectedAnn.title),
-          el('p', { style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } }, selectedAnn.snippet),
-          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, `Posted by ${selectedAnn.authorName} (Example announcement)`),
           el(
             'div',
-            { className: 'row-wrap', style: { justifyContent: 'flex-end', gap: '8px', marginTop: '4px' } },
+            { className: 'modal-body' },
+            el('h2', { className: 'heading-md' }, selectedAnn.title),
+            el('p', { style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } }, selectedAnn.snippet),
+            el('span', { className: 'muted', style: { fontSize: '12.5px' } }, `Posted by ${selectedAnn.authorName} (Example announcement)`)
+          ),
+          el(
+            'div',
+            { className: 'modal-footer row-wrap' },
             el(
               'button',
               {
@@ -2121,10 +2129,10 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         },
         el(
           'div',
-          { className: 'modal-sheet' },
+          { className: 'modal-sheet modal-sheet-structured' },
           el(
             'div',
-            { className: 'row-between' },
+            { className: 'row-between modal-header' },
             el('h2', { className: 'heading-md' }, 'Edit Class (Demo)'),
             el(
               'button',
@@ -2140,12 +2148,16 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               icon('close', 20)
             )
           ),
-          el('label', { className: 'field-label' }, 'Class Name', nameInput),
-          el('label', { className: 'field-label' }, 'Room / Location', roomInput),
-          el('label', { className: 'field-label' }, 'Instructor', teacherInput),
           el(
             'div',
-            { className: 'row-wrap', style: { justifyContent: 'flex-end', gap: '8px', marginTop: '4px' } },
+            { className: 'modal-body' },
+            el('label', { className: 'field-label' }, 'Class Name', nameInput),
+            el('label', { className: 'field-label' }, 'Room / Location', roomInput),
+            el('label', { className: 'field-label' }, 'Instructor', teacherInput)
+          ),
+          el(
+            'div',
+            { className: 'modal-footer row-wrap' },
             el(
               'button',
               {

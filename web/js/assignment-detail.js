@@ -1409,10 +1409,10 @@ export function renderCanvasFilePreviewModal({ file, previewKind, blobUrl, onDow
     },
     el(
       'div',
-      { className: 'modal-sheet canvas-preview-sheet' },
+      { className: 'modal-sheet modal-sheet-structured canvas-preview-sheet' },
       el(
         'div',
-        { className: 'row-between', style: { gap: '10px' } },
+        { className: 'row-between modal-header', style: { gap: '10px' } },
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px', minWidth: '0', flex: '1' } },

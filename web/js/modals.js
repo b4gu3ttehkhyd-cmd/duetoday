@@ -24,6 +24,8 @@ import {
 import { markStaggerItem, observeScrollReveals } from './scroll-reveal.js?v=2';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
+  const safeBodyChildren = (Array.isArray(bodyChildren) ? bodyChildren : [bodyChildren]).filter(Boolean);
+  const safeFooterChildren = (Array.isArray(footerChildren) ? footerChildren : [footerChildren]).filter(Boolean);
   const backdrop = el(
     'div',
     {
@@ -37,10 +39,10 @@ function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
     },
     el(
       'div',
-      { className: 'modal-sheet' },
+      { className: 'modal-sheet modal-sheet-structured' },
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between modal-header' },
         el('h2', { className: 'heading-md' }, title),
         el(
           'button',
@@ -53,8 +55,8 @@ function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
           icon('close', 20)
         )
       ),
-      ...bodyChildren,
-      footerChildren.length ? el('div', { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } }, ...footerChildren) : null
+      el('div', { className: 'modal-body' }, ...safeBodyChildren),
+      safeFooterChildren.length ? el('div', { className: 'modal-footer row-wrap' }, ...safeFooterChildren) : null
     )
   );
   return backdrop;
@@ -1628,12 +1630,16 @@ export function renderConfirmDialogModal({
     },
     el(
       'div',
-      { className: 'modal-sheet modal-confirm' },
-      el('h2', { className: 'heading-md' }, title),
-      el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.5' } }, message),
+      { className: 'modal-sheet modal-confirm modal-sheet-structured' },
+      el('div', { className: 'modal-header' }, el('h2', { className: 'heading-md' }, title)),
       el(
         'div',
-        { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
+        { className: 'modal-body' },
+        el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.5' } }, message)
+      ),
+      el(
+        'div',
+        { className: 'modal-footer row-wrap' },
         el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, cancelLabel),
         confirmBtn
       )
@@ -2231,7 +2237,7 @@ export function renderEmailAuthModal({
   dialogBackdrop = shell;
   const sheet = shell.querySelector('.modal-sheet');
   if (sheet) sheet.classList.add('modal-sheet-auth');
-  titleHeading = shell.querySelector('.modal-sheet > .row-between > h2');
+  titleHeading = shell.querySelector('.modal-header > h2, .modal-sheet > .row-between > h2');
 
   syncModeUi();
   if (googleLoading) {
@@ -2578,7 +2584,7 @@ export function renderAllAnnouncementsModal({
 
   const chipHost = el('div', { className: 'chip-row', style: { flexWrap: 'wrap' } });
   const filterMetaHost = el('div', { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } });
-  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '52vh', overflowY: 'auto' } });
+  const listHost = el('div', { className: 'stack-sm' });
 
   function renderChips() {
     chipHost.replaceChildren();
@@ -2807,7 +2813,7 @@ export function renderAllAnnouncementsModal({
           observeScrollReveals(listHost, {
             scope: 'announcements-modal',
             controllerId: 'announcements-modal',
-            scrollRoot: listHost.closest('.modal-sheet') || listHost
+            scrollRoot: listHost.closest('.modal-body') || listHost.closest('.modal-sheet') || listHost
           });
         }
       });
@@ -2885,7 +2891,7 @@ export function renderAdminPresenceModal({
     return 'Web';
   };
 
-  const presenceHost = el('div', { className: 'stack-sm', style: { maxHeight: '56vh', overflowY: 'auto' } });
+  const presenceHost = el('div', { className: 'stack-sm' });
   const presenceSummaryRow = el(
     'div',
     { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },

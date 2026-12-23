@@ -776,7 +776,9 @@ function isHorizontalScrollableElement(node) {
     node === document.documentElement ||
     node.classList.contains('workspace-main') ||
     node.classList.contains('desktop-rail') ||
-    node.classList.contains('modal-sheet')
+    node.classList.contains('modal-sheet') ||
+    node.classList.contains('modal-body') ||
+    node.classList.contains('global-search-results')
   ) {
     return false;
   }
