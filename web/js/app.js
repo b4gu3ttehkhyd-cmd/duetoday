@@ -185,7 +185,7 @@ import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import {
   renderAssignmentDetailScreen,
   renderCanvasFilePreviewModal
-} from './assignment-detail.js?v=6';
+} from './assignment-detail.js?v=7';
 import { parseSafeAssignmentContent } from './assignment-content.js?v=2';
 import { renderWorkspaceSearchModal } from './workspace-search.js?v=3';
 import {
@@ -204,7 +204,7 @@ import {
 } from './local-store.js?v=1';
 import { createBrowserReminderScheduler } from './reminder-engine.js?v=1';
 
-const FALLBACK_WEB_APP_VERSION = 'v175';
+const FALLBACK_WEB_APP_VERSION = 'v176';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -356,6 +356,10 @@ const detailItemFileBlobCache = new Map();
 const detailCoursePageCache = new Map();
 const pendingNoteDeletes = new Map();
 let pendingCoursePanelCloseTimer = null;
+let pendingCoursePanelEnter = false;
+let pendingCoursePanelPostAnimTimer = null;
+let lastCoursePanelOpenedAtMs = 0;
+let coursePanelContentAnimatedKey = '';
 let activePreviewBlobUrl = '';
 let lastSyncedTickTimer = null;
 
@@ -1040,6 +1044,13 @@ function clearDetailItemState() {
     clearTimeout(pendingCoursePanelCloseTimer);
     pendingCoursePanelCloseTimer = null;
   }
+  if (pendingCoursePanelPostAnimTimer) {
+    clearTimeout(pendingCoursePanelPostAnimTimer);
+    pendingCoursePanelPostAnimTimer = null;
+  }
+  pendingCoursePanelEnter = false;
+  lastCoursePanelOpenedAtMs = 0;
+  coursePanelContentAnimatedKey = '';
   revokeActivePreviewBlobUrl();
   detailItemFileDownloads.clear();
   detailItemFileBlobCache.clear();
@@ -1075,6 +1086,10 @@ async function openCourseResourcePanel(mode) {
     clearTimeout(pendingCoursePanelCloseTimer);
     pendingCoursePanelCloseTimer = null;
   }
+  if (pendingCoursePanelPostAnimTimer) {
+    clearTimeout(pendingCoursePanelPostAnimTimer);
+    pendingCoursePanelPostAnimTimer = null;
+  }
 
   const prev = state.detailCoursePanel || {
     mode: null,
@@ -1094,6 +1109,14 @@ async function openCourseResourcePanel(mode) {
     filesError: '',
     filesSearch: ''
   };
+
+  const wasClosed = !prev.mode || Boolean(prev.closing);
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (wasClosed) {
+    pendingCoursePanelEnter = !reducedMotion;
+    lastCoursePanelOpenedAtMs = reducedMotion ? 0 : Date.now();
+    coursePanelContentAnimatedKey = '';
+  }
 
   const panel = prev.courseId === courseId
     ? { ...prev, mode, closing: false }
@@ -1120,6 +1143,22 @@ async function openCourseResourcePanel(mode) {
   const proxyUrl = getCanvasProxyUrl();
   const openedKey = state.detailItemKey;
 
+  const scheduleCoursePanelRender = () => {
+    if (state.detailItemKey !== openedKey || !state.detailCoursePanel) return;
+    const elapsed = Date.now() - lastCoursePanelOpenedAtMs;
+    if (!reducedMotion && lastCoursePanelOpenedAtMs > 0 && elapsed < 390) {
+      if (pendingCoursePanelPostAnimTimer) clearTimeout(pendingCoursePanelPostAnimTimer);
+      pendingCoursePanelPostAnimTimer = window.setTimeout(() => {
+        pendingCoursePanelPostAnimTimer = null;
+        if (state.detailItemKey === openedKey && state.detailCoursePanel) {
+          render();
+        }
+      }, 390 - elapsed);
+    } else {
+      render();
+    }
+  };
+
   if (mode === 'pages' && panel.pages === null && !panel.pagesLoading) {
     panel.pagesLoading = true;
     panel.pagesError = '';
@@ -1139,7 +1178,7 @@ async function openCourseResourcePanel(mode) {
       pages: res.pages || [],
       pagesError: res.error || ''
     };
-    render();
+    scheduleCoursePanelRender();
     return;
   }
 
@@ -1162,7 +1201,7 @@ async function openCourseResourcePanel(mode) {
       files: res.files || [],
       filesError: res.error || ''
     };
-    render();
+    scheduleCoursePanelRender();
     return;
   }
 
@@ -1176,6 +1215,13 @@ function closeCourseResourcePanel() {
     clearTimeout(pendingCoursePanelCloseTimer);
     pendingCoursePanelCloseTimer = null;
   }
+  if (pendingCoursePanelPostAnimTimer) {
+    clearTimeout(pendingCoursePanelPostAnimTimer);
+    pendingCoursePanelPostAnimTimer = null;
+  }
+  pendingCoursePanelEnter = false;
+  lastCoursePanelOpenedAtMs = 0;
+  coursePanelContentAnimatedKey = '';
   const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
   if (reduced) {
     state.detailCoursePanel = { ...state.detailCoursePanel, mode: null, closing: false };
@@ -3790,11 +3836,37 @@ function render() {
   const prevMainScrollTop = prevMain ? prevMain.scrollTop : 0;
   const prevRail = appRoot.querySelector('.desktop-rail');
   const prevRailScrollTop = prevRail ? prevRail.scrollTop : 0;
+  const prevDetailScroll = appRoot.querySelector('.assignment-detail-overlay:not(.closing) .note-detail-scroll');
+  const prevDetailScrollTop = prevDetailScroll ? prevDetailScroll.scrollTop : 0;
+  const prevCoursePanelScroll = appRoot.querySelector('.course-panel-scroll');
+  const prevCoursePanelScrollTop = prevCoursePanelScroll ? prevCoursePanelScroll.scrollTop : 0;
+  const prevCoursePanelKey = prevCoursePanelScroll ? prevCoursePanelScroll.dataset?.coursePanelKey || '' : '';
   const navAnim = pendingNavAnim;
   pendingNavAnim = null;
+  const coursePanelEnter = pendingCoursePanelEnter;
+  pendingCoursePanelEnter = false;
+  const nextCoursePanelContentKey =
+    state.detailCoursePanel?.mode && !state.detailCoursePanel?.closing
+      ? `${state.detailCoursePanel.mode}:${state.detailCoursePanel.activePageSlug || ''}:${state.detailCoursePanel.pages ? 1 : 0}:${state.detailCoursePanel.files ? 1 : 0}:${state.detailCoursePanel.activePage ? 1 : 0}`
+      : '';
+  const animateCoursePanelContent = Boolean(
+    nextCoursePanelContentKey && nextCoursePanelContentKey !== coursePanelContentAnimatedKey
+  );
+  if (nextCoursePanelContentKey) {
+    coursePanelContentAnimatedKey = nextCoursePanelContentKey;
+  }
+  const coursePanelRenderOpts = { coursePanelEnter, animateCoursePanelContent };
 
   const activeEl = document.activeElement;
+  const restoreCoursePanelSearchId =
+    activeEl &&
+    (activeEl.id === 'course-files-search-input' || activeEl.id === 'course-pages-search-input')
+      ? activeEl.id
+      : '';
+  const panelSelStart = restoreCoursePanelSearchId ? activeEl.selectionStart : null;
+  const panelSelEnd = restoreCoursePanelSearchId ? activeEl.selectionEnd : null;
   const restoreDueSearch =
+    !restoreCoursePanelSearchId &&
     activeEl &&
     activeEl.tagName === 'INPUT' &&
     activeEl.type === 'search' &&
@@ -3962,9 +4034,9 @@ function render() {
       : null;
   if (!existingShell) {
     appRoot.replaceChildren();
-    appRoot.appendChild(renderWorkspaceShell(navAnim));
+    appRoot.appendChild(renderWorkspaceShell(navAnim, null, coursePanelRenderOpts));
   } else {
-    renderWorkspaceShell(navAnim, existingShell);
+    renderWorkspaceShell(navAnim, existingShell, coursePanelRenderOpts);
   }
 
   const newMain = appRoot.querySelector('.workspace-main');
@@ -4013,14 +4085,36 @@ function render() {
   const detailOverlay = appRoot.querySelector('.note-detail-overlay:not(.closing)');
   if (detailOverlay) {
     const detailScroll = detailOverlay.querySelector('.note-detail-scroll') || detailOverlay;
+    if (detailOverlay.classList.contains('assignment-detail-overlay') && prevDetailScrollTop > 0 && navAnim !== 'item-detail-in') {
+      detailScroll.scrollTop = prevDetailScrollTop;
+    }
     const detailContent = detailOverlay.querySelector('.note-detail-content') || detailOverlay.firstElementChild;
     if (detailScroll && detailContent) {
       activeOverlayRubberBandDetach = attachRubberBandOverscroll(detailScroll, detailContent);
+    }
+    const newCoursePanelScroll = detailOverlay.querySelector('.course-panel-scroll');
+    if (newCoursePanelScroll) {
+      const nextKey = newCoursePanelScroll.dataset?.coursePanelKey || '';
+      newCoursePanelScroll.scrollTop = nextKey && nextKey === prevCoursePanelKey ? prevCoursePanelScrollTop : 0;
     }
   }
   const newRail = appRoot.querySelector('.desktop-rail');
   if (newRail) {
     newRail.scrollTop = prevRailScrollTop;
+  }
+
+  if (restoreCoursePanelSearchId) {
+    const panelInput = appRoot.querySelector(`#${restoreCoursePanelSearchId}`);
+    if (panelInput && !panelInput.disabled) {
+      panelInput.focus({ preventScroll: true });
+      if (panelSelStart != null && panelSelEnd != null) {
+        try {
+          panelInput.setSelectionRange(panelSelStart, panelSelEnd);
+        } catch {
+          // Ignore unsupported selection APIs
+        }
+      }
+    }
   }
 
   const restoreTarget = restoreDueSearch
@@ -4191,7 +4285,7 @@ function getDesktopRailSliderTrack() {
   return track;
 }
 
-function renderWorkspaceShell(navAnim, existingShell = null) {
+function renderWorkspaceShell(navAnim, existingShell = null, coursePanelRenderOpts = {}) {
   const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const railEmail = state.profile?.email || state.user?.email || '';
   const railInitial = (railName.trim()[0] || 'D').toUpperCase();
@@ -4422,7 +4516,13 @@ function renderWorkspaceShell(navAnim, existingShell = null) {
         proxyNeedsCommentsUpdate: Boolean(state.detailItemProxyNeedsCommentsUpdate),
         detailContent: state.detailItemContent,
         fileDownloadStates: detailItemFileDownloads,
-        coursePanel: state.detailCoursePanel,
+        coursePanel: state.detailCoursePanel
+          ? {
+              ...state.detailCoursePanel,
+              entering: Boolean(coursePanelRenderOpts?.coursePanelEnter),
+              animateContent: Boolean(coursePanelRenderOpts?.animateCoursePanelContent)
+            }
+          : null,
         onOpenCoursePanel: openCourseResourcePanel,
         onCloseCoursePanel: closeCourseResourcePanel,
         onOpenCoursePage: openCoursePageInPanel,

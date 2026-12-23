@@ -248,6 +248,8 @@ function renderCourseResourcePanel({
 }) {
   const mode = coursePanel.mode; // 'pages' | 'files'
   const isClosing = Boolean(coursePanel.closing);
+  const isEntering = Boolean(coursePanel.entering) && !isClosing;
+  const fadeClass = coursePanel.animateContent ? ' search-results-fade' : '';
   const pagesCanvasUrl = buildSafeCourseTabUrl(schoolHost, courseId, 'pages', externalUrl);
   const filesCanvasUrl = buildSafeCourseTabUrl(schoolHost, courseId, 'files', externalUrl);
 
@@ -384,7 +386,7 @@ function renderCourseResourcePanel({
         bodyNodes.push(
           el(
             'section',
-            { className: 'card stack-sm course-page-detail-card search-results-fade', style: { gap: '12px' } },
+            { className: `card stack-sm course-page-detail-card${fadeClass}`, style: { gap: '12px' } },
             el(
               'div',
               { className: 'stack-sm', style: { gap: '4px' } },
@@ -404,7 +406,7 @@ function renderCourseResourcePanel({
           bodyNodes.push(
             el(
               'section',
-              { className: 'card stack-sm search-results-fade', style: { gap: '10px' } },
+              { className: `card stack-sm${fadeClass}`, style: { gap: '10px' } },
               el(
                 'div',
                 { className: 'row-between' },
@@ -439,7 +441,7 @@ function renderCourseResourcePanel({
           bodyNodes.push(
             el(
               'section',
-              { className: 'card stack-sm search-results-fade', style: { gap: '10px' } },
+              { className: `card stack-sm${fadeClass}`, style: { gap: '10px' } },
               el(
                 'div',
                 { className: 'row-gap', style: { gap: '6px' } },
@@ -508,7 +510,7 @@ function renderCourseResourcePanel({
             pagesListHost.replaceChildren(
               el(
                 'div',
-                { className: 'empty-state search-results-fade' },
+                { className: `empty-state${fadeClass}` },
                 el('strong', { className: 'heading-sm' }, q ? `No pages matching "${rawQuery.trim()}"` : 'No course pages found'),
                 el(
                   'span',
@@ -540,7 +542,7 @@ function renderCourseResourcePanel({
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-outline course-page-row search-results-fade',
+                  className: `btn btn-outline course-page-row${fadeClass}`,
                   onClick: () => onOpenPage?.(p)
                 },
                 el('span', { className: 'assignment-link-icon', 'aria-hidden': 'true' }, icon('notes', 17)),
@@ -562,6 +564,7 @@ function renderCourseResourcePanel({
 
         if (allPages.length > 0) {
           const searchInput = el('input', {
+            id: 'course-pages-search-input',
             type: 'search',
             className: 'input',
             placeholder: 'Search course pages…',
@@ -642,7 +645,7 @@ function renderCourseResourcePanel({
           filesListHost.replaceChildren(
             el(
               'div',
-              { className: 'empty-state search-results-fade' },
+              { className: `empty-state${fadeClass}` },
               el('strong', { className: 'heading-sm' }, q ? `No files matching "${rawQuery.trim()}"` : 'No files in this course'),
               el(
                 'span',
@@ -702,14 +705,17 @@ function renderCourseResourcePanel({
   return el(
     'section',
     {
-      className: `course-resource-panel${isClosing ? ' is-closing' : ' is-entering'}`,
+      className: `course-resource-panel${isClosing ? ' is-closing' : isEntering ? ' is-entering' : ''}`,
       role: 'region',
       'aria-label': mode === 'pages' ? `${courseTitle} Course Pages` : `${courseTitle} Course Files`
     },
     panelHeader,
     el(
       'div',
-      { className: 'course-panel-scroll' },
+      {
+        className: 'course-panel-scroll',
+        dataset: { coursePanelKey: `${mode}:${coursePanel.activePageSlug || ''}` }
+      },
       el('div', { className: 'note-detail-content stack-md' }, ...bodyNodes)
     )
   );
