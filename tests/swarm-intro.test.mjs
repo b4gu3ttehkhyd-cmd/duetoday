@@ -370,3 +370,19 @@ test('Swarm animation locks scroll, pointer, touch, click, focus, and keyboard i
   assert.match(stylesCss, /\.swarm-intro-overlay\.is-fading-out\s*\{[^}]*pointer-events:\s*auto;/);
   assert.match(stylesCss, /\.swarm-underlay-locked\s*\{[^}]*pointer-events:\s*none\s*!important;/);
 });
+
+test('Swarm reload uncollapses cloned landing morph scenes and plays over transparent live background without black patches', () => {
+  const swarmJs = readRepoFile('web/js/swarm-intro.js');
+  const stylesCss = readRepoFile('web/styles.css');
+
+  assert.match(swarmJs, /landing-morph-scene/);
+  assert.match(swarmJs, /hasLiveOpticsBg/);
+  assert.match(swarmJs, /swarm-revealing-underlay/);
+  assert.match(stylesCss, /\.swarm-underlay-hidden\s*\{[^}]*opacity:\s*0\s*!important;/);
+  assert.match(stylesCss, /prefers-reduced-motion:\s*reduce[\s\S]*?\.swarm-underlay-hidden\s*\{[^}]*opacity:\s*1\s*!important;/);
+  assert.match(stylesCss, /body\.swarm-scroll-locked:not\(\.swarm-revealing-underlay\) #lg-gl\s*\{[^}]*visibility:\s*hidden;/);
+  assert.match(stylesCss, /\.swarm-page-clone \.landing-morph-stage\s*\{[^}]*display:\s*flex\s*!important;/);
+  assert.match(stylesCss, /\.swarm-page-clone \.landing-morph-scene\s*\{[^}]*position:\s*relative\s*!important;/);
+  assert.match(stylesCss, /\.swarm-page-clone \.landing-morph-scene\s*\{[^}]*height:\s*auto\s*!important;/);
+  assert.match(stylesCss, /\.swarm-page-clone \.landing-morph-scene\s*\{[^}]*visibility:\s*visible\s*!important;/);
+});

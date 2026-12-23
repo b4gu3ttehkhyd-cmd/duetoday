@@ -58,7 +58,6 @@ export const DEFAULT_MORPH_MIN_SPAN_PX = 560;
 export const DEFAULT_MORPH_MAX_SPAN_PX = 860;
 export const PRE_PROMOTE_MARGIN_PX = 280;
 export const MIN_SECTION_SCALE = 0.965;
-const BUSY_SETTLE_DELAY_MS = 140;
 
 const VISUAL_LAYER_SELECTOR = [
   '.hero-preview-window',
@@ -467,8 +466,6 @@ export function attachMobileLandingDeck({
   let currentProgress = 0;
   let rafId = 0;
   let measureRafId = 0;
-  let busySettleTimer = null;
-  let stageBusy = false;
   let inMorphPair = false;
   let lastRenderedActiveIndex = -1;
 
@@ -572,47 +569,6 @@ export function attachMobileLandingDeck({
     measureRafId = 0;
   }
 
-  function clearBusyTimer() {
-    if (busySettleTimer !== null) {
-      clearTimeout(busySettleTimer);
-      busySettleTimer = null;
-    }
-  }
-
-  // Sync inactive-scene sr-pending classes ONLY when settled (never per chapter boundary mid-scroll)
-  function syncSettledSceneWebglClasses() {
-    for (let i = 0; i < sceneEntries.length; i += 1) {
-      const entry = sceneEntries[i];
-      const shouldSkipWebgl = entry.wasVisible !== true;
-      if (entry.webglPending !== shouldSkipWebgl) {
-        entry.webglPending = shouldSkipWebgl;
-        entry.sceneEl.classList?.toggle('sr-pending', shouldSkipWebgl);
-      }
-    }
-  }
-
-  // Pause WebGL glass tracking & backdrop-filter once at scroll/morph start; restore cleanly when settled
-  function setStageBusy(busy) {
-    if (!stageEl || stageBusy === busy) return;
-    stageBusy = busy;
-    stageEl.classList?.toggle('is-morph-busy', busy);
-    stageEl.classList?.toggle('sr-pending', busy);
-    if (!busy) {
-      syncSettledSceneWebglClasses();
-    }
-  }
-
-  function scheduleBusyRelease() {
-    clearBusyTimer();
-    if (inMorphPair) return;
-    busySettleTimer = setTimeout(() => {
-      busySettleTimer = null;
-      if (!destroyed && !inMorphPair) {
-        setStageBusy(false);
-      }
-    }, BUSY_SETTLE_DELAY_MS);
-  }
-
   function updateIndicator(nextIndex, progressValue) {
     const clampedIdx = clampChapterIndex(nextIndex);
     activeIndex = clampedIdx;
@@ -640,8 +596,6 @@ export function attachMobileLandingDeck({
   function unwrapMorphTrack() {
     stopRaf();
     stopMeasureRaf();
-    clearBusyTimer();
-    stageBusy = false;
     inMorphPair = false;
 
     if (trackEl && mainEl) {
@@ -699,19 +653,12 @@ export function attachMobileLandingDeck({
     }
   }
 
-  function applyMorphFrame(progressValue, { fromScroll = false } = {}) {
+  function applyMorphFrame(progressValue) {
     if (!cachedLayout || sceneEntries.length === 0) return;
 
     const state = evaluateScrollMorphState(progressValue, cachedLayout);
     inMorphPair = Boolean(state.morphPair);
     updateIndicator(state.activeIndex, state.progress);
-
-    if (fromScroll || inMorphPair) {
-      setStageBusy(true);
-      scheduleBusyRelease();
-    } else if (!stageBusy) {
-      // At initial/snap rest, keep inactive scenes skipped by WebGL
-    }
 
     for (let i = 0; i < sceneEntries.length; i += 1) {
       const entry = sceneEntries[i];
@@ -728,6 +675,7 @@ export function attachMobileLandingDeck({
           setStyleIfChanged(entry.sceneEl, 'visibility', 'hidden');
           setStyleIfChanged(entry.sceneEl, 'pointerEvents', 'none');
           setStyleIfChanged(entry.sceneEl, 'zIndex', '0');
+          entry.sceneEl.dataset.morphVisible = 'false';
           entry.sceneEl.setAttribute('aria-hidden', 'true');
           entry.sceneEl.setAttribute('data-morph-visible', 'false');
         }
@@ -737,6 +685,7 @@ export function attachMobileLandingDeck({
       if (entry.wasVisible !== true) {
         entry.wasVisible = true;
         setStyleIfChanged(entry.sceneEl, 'visibility', 'visible');
+        entry.sceneEl.dataset.morphVisible = 'true';
         entry.sceneEl.setAttribute('data-morph-visible', 'true');
       }
 
@@ -775,10 +724,6 @@ export function attachMobileLandingDeck({
         setStyleIfChanged(cn, 'transform', copyTransform);
         setStyleIfChanged(cn, 'opacity', copyOpacity);
       }
-    }
-
-    if (!stageBusy && !inMorphPair) {
-      syncSettledSceneWebglClasses();
     }
   }
 
@@ -824,7 +769,7 @@ export function attachMobileLandingDeck({
     if (snapProgress) {
       stopRaf();
     }
-    applyMorphFrame(currentProgress, { fromScroll: false });
+    applyMorphFrame(currentProgress);
   }
 
   function scheduleMeasure() {
@@ -864,8 +809,8 @@ export function attachMobileLandingDeck({
       buckets[targetBucket].push(child);
     }
 
-    // detail-anim-stagger on stage lets one class toggle pause WebGL glass for all scenes while morphing
-    stageEl = elFn('div', { className: 'landing-morph-stage detail-anim-stagger' });
+    // Never add sr-pending or busy classes to stageEl so WebGL liquid-glass fills stay live on scroll
+    stageEl = elFn('div', { className: 'landing-morph-stage' });
     trackEl = elFn('div', { className: 'landing-morph-track' }, stageEl);
 
     sceneEntries = MOBILE_LANDING_CHAPTERS.map((chapter, idx) => {
@@ -900,8 +845,7 @@ export function attachMobileLandingDeck({
         copyNodes,
         wasVisible: null,
         wasInteractive: null,
-        wasPromoted: false,
-        webglPending: null
+        wasPromoted: false
       };
     });
 
@@ -920,7 +864,7 @@ export function attachMobileLandingDeck({
     rafId = 0;
     if (!checkLifecycle() || !isMorphEnabled() || !cachedLayout) return;
     currentProgress = targetProgress;
-    applyMorphFrame(currentProgress, { fromScroll: true });
+    applyMorphFrame(currentProgress);
   }
 
   function scheduleScrollFrame() {

@@ -14985,6 +14985,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
 
 .swarm-underlay-hidden {
   visibility: hidden !important;
+  opacity: 0 !important;
   pointer-events: none !important;
   touch-action: none !important;
 }
@@ -15026,7 +15027,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   inset: 0;
   z-index: 9999;
   overflow: hidden;
-  background-color: var(--swarm-bg, var(--bg));
+  background-color: var(--swarm-bg, transparent);
   opacity: 1;
   pointer-events: auto;
   touch-action: none;
@@ -15034,6 +15035,14 @@ html.swarm-scroll-locked #accessibility-modal-root {
   transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
   -webkit-user-select: none;
+}
+
+body.no-webgl .swarm-intro-overlay {
+  background-color: var(--swarm-bg, var(--bg));
+}
+
+body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
+  visibility: hidden;
 }
 
 .swarm-intro-overlay.is-fading-out {
@@ -15118,14 +15127,57 @@ html.swarm-scroll-locked #accessibility-modal-root {
   display: none !important;
 }
 
+.swarm-page-clone .landing-shell.is-landing-morph {
+  background: transparent !important;
+}
+
+.swarm-page-clone .landing-shell.is-landing-morph .landing-topbar {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+}
+
 .swarm-page-clone .landing-morph-track {
   height: auto !important;
+  overflow: visible !important;
 }
 
 .swarm-page-clone .landing-morph-stage {
   position: relative !important;
+  top: auto !important;
   height: auto !important;
   overflow: visible !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 56px !important;
+  padding: 28px calc(20px + var(--safe-right)) 56px calc(20px + var(--safe-left)) !important;
+}
+
+.swarm-page-clone .landing-morph-scene {
+  position: relative !important;
+  inset: auto !important;
+  height: auto !important;
+  overflow: visible !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  transform: none !important;
+  padding: 0 !important;
+  z-index: auto !important;
+  pointer-events: none !important;
+}
+
+.swarm-page-clone .landing-morph-sheet {
+  transform: none !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+@media (max-width: 719px) {
+  .swarm-page-clone .landing-morph-stage {
+    gap: 36px !important;
+    padding: 18px calc(14px + var(--safe-right)) 40px calc(14px + var(--safe-left)) !important;
+  }
 }
 
 .swarm-overlay-layer {
@@ -15429,6 +15481,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   }
   .swarm-underlay-hidden {
     visibility: visible !important;
+    opacity: 1 !important;
     pointer-events: auto !important;
   }
   .swarm-underlay-locked {
@@ -15530,59 +15583,6 @@ html.swarm-scroll-locked #accessibility-modal-root {
   height: var(--app-height, 100dvh);
   overflow: hidden;
   contain: layout style;
-}
-
-/* Bypass expensive backdrop-filter & WebGL glass tracking during active scroll/morph,
- * keeping crisp matching light/dark surfaces with zero visual pop until settled. */
-.landing-morph-stage.is-morph-busy :is(
-  [data-lg-surface],
-  .card,
-  .card-subtle,
-  .info-callout,
-  .hero-preview-window,
-  .feature-card,
-  .feature-lead-preview,
-  .showcase-band,
-  .workflow-step,
-  .canvas-step-row,
-  .platform-card,
-  .feedback-placeholder-box,
-  .faq-item,
-  .closing-cta-card,
-  .btn-outline,
-  .btn-secondary,
-  .btn-tonal,
-  .segmented
-) {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-body:not(.no-webgl) #app-root .landing-morph-stage.is-morph-busy :is(
-  [data-lg-surface],
-  .card,
-  .card-subtle,
-  .info-callout,
-  .feature-card,
-  .feature-lead-preview,
-  .showcase-band,
-  .platform-card,
-  .btn-outline,
-  .btn-secondary,
-  .btn-tonal
-) {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  border-color: var(--outline);
-}
-
-body:not(.no-webgl) #app-root .landing-morph-stage.is-morph-busy :is(.btn-primary, .hero-btn-primary) {
-  background: var(--primary);
-  color: var(--on-primary);
-  border-color: var(--primary);
-}
-
-.landing-morph-stage.is-morph-busy .hero-card::before {
-  opacity: 0;
 }
 
 .landing-morph-scene {
