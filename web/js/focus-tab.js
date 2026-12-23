@@ -339,7 +339,7 @@ export function renderFocusTab(
   const customInput = el('input', {
     className: 'input',
     type: 'text',
-    placeholder: 'Custom study goal (e.g. Chapter 4 review)',
+    placeholder: 'Study goal (e.g. Ch. 4 review)',
     maxlength: '120',
     'aria-label': 'Custom study goal'
   });

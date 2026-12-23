@@ -611,7 +611,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             render();
           }
         },
-        icon('edit', 14),
+        icon('edit', 16),
         el('span', { className: 'class-card-edit-label' }, 'Edit')
       )
     );

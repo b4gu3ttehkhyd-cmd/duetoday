@@ -7,11 +7,13 @@ import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=4';
 import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { buildTermsContentNodes } from './terms-content.js?v=1';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
-import { playPageSwarmTransition } from './swarm-intro.js?v=8';
+import { playPageSwarmTransition } from './swarm-intro.js?v=9';
+import { attachMobileLandingDeck } from './mobile-landing-deck.js?v=1';
 
 const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
 let activeLandingPage = null;
 let detachTopbarScrollAutoHide = null;
+let detachMobileLandingDeck = null;
 
 const LANDING_NAV_ITEMS = [
   {
@@ -628,68 +630,86 @@ export function renderLandingHub({
       )
     );
 
+  const tagMobileChapter = (node, chapterId) => {
+    if (node && node.dataset) {
+      node.dataset.mobileChapter = chapterId;
+    }
+    return node;
+  };
+
+  let mobileDeck = null;
+
   const buildHomeMainNodes = () => [
     ...callouts,
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'hero-stage' },
+    tagMobileChapter(
+      markScrollReveal(
         el(
-          'section',
-          { className: 'hero-card', 'aria-label': 'Product overview' },
+          'div',
+          { className: 'hero-stage' },
           el(
-            'div',
-            { className: 'hero-grid' },
+            'section',
+            { className: 'hero-card', 'aria-label': 'Product overview' },
             el(
               'div',
-              { className: 'hero-copy' },
-              el('h1', { className: 'hero-headline' }, 'Built for Hong Kong Adventist Academy students.'),
+              { className: 'hero-grid' },
               el(
-                'p',
-                { className: 'hero-subtitle' },
-                'For Hong Kong Adventist Academy and Canvas LMS — sync assignments, live grades, exam countdowns, and your weekly timetable in one calm place across web, Android, and iPhone.'
-              ),
-              el('div', { className: 'hero-cta-row' }, ...heroCtas),
-              el(
-                'p',
-                { className: 'hero-eligibility-note' },
-                'Free to use with zero ads. Read-only Canvas API sync is built for Hong Kong Adventist Academy (hkaa.instructure.com) using your own device-only Canvas Access Token.'
-              ),
-              heroSecondaryInstall.length
-                ? el(
-                    'div',
-                    { className: 'hero-secondary-groups' },
-                    el(
+                'div',
+                { className: 'hero-copy' },
+                el('h1', { className: 'hero-headline' }, 'Built for Hong Kong Adventist Academy students.'),
+                el(
+                  'p',
+                  { className: 'hero-subtitle' },
+                  'For Hong Kong Adventist Academy and Canvas LMS — sync assignments, live grades, exam countdowns, and your weekly timetable in one calm place across web, Android, and iPhone.'
+                ),
+                el('div', { className: 'hero-cta-row' }, ...heroCtas),
+                el(
+                  'p',
+                  { className: 'hero-eligibility-note' },
+                  'Free to use with zero ads. Read-only Canvas API sync is built for Hong Kong Adventist Academy (hkaa.instructure.com) using your own device-only Canvas Access Token.'
+                ),
+                heroSecondaryInstall.length
+                  ? el(
                       'div',
-                      { className: 'hero-secondary-links' },
-                      el('span', { className: 'hero-secondary-label' }, 'Install:'),
-                      ...heroSecondaryInstall
+                      { className: 'hero-secondary-groups' },
+                      el(
+                        'div',
+                        { className: 'hero-secondary-links' },
+                        el('span', { className: 'hero-secondary-label' }, 'Install:'),
+                        ...heroSecondaryInstall
+                      )
                     )
-                  )
-                : null
-            ),
-            renderHeroPreviewWindow({ onOpenDemo })
-          )
+                  : null
+              ),
+              renderHeroPreviewWindow({ onOpenDemo })
+            )
+          ),
+          renderHeroTrustStrip()
         ),
-        renderHeroTrustStrip()
+        'landing:hero'
       ),
-      'landing:hero'
+      'overview'
     ),
-    renderFeaturesSection(),
-    renderInteractiveMotionShowcase({ onOpenDemo }),
-    renderWorkflowSection(),
-    renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
-    renderPlatformsSection(),
-    renderCommunityAndChangelogSection({ onOpenFeedback }),
-    renderFaqSection(),
-    renderClosingCtaSection({
-      user,
-      firebaseReady,
-      onGetStarted: handleGetStarted,
-      onOpenDemo,
-      onOpenWorkspace
-    }),
-    renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
+    tagMobileChapter(renderFeaturesSection(), 'features'),
+    tagMobileChapter(renderInteractiveMotionShowcase({ onOpenDemo }), 'features'),
+    tagMobileChapter(renderWorkflowSection(), 'setup'),
+    tagMobileChapter(renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }), 'setup'),
+    tagMobileChapter(renderPlatformsSection(), 'get-app'),
+    tagMobileChapter(renderCommunityAndChangelogSection({ onOpenFeedback }), 'get-app'),
+    tagMobileChapter(renderFaqSection(), 'faq'),
+    tagMobileChapter(
+      renderClosingCtaSection({
+        user,
+        firebaseReady,
+        onGetStarted: handleGetStarted,
+        onOpenDemo,
+        onOpenWorkspace
+      }),
+      'faq'
+    ),
+    tagMobileChapter(
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
+      'faq'
+    )
   ];
 
   const buildSubpageMainNodes = (pageId) => {
@@ -1201,6 +1221,9 @@ export function renderLandingHub({
       clearPageTransitionClasses();
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
+      if (mobileDeck) {
+        mobileDeck.sync({ isSubpage: Boolean(validPage) });
+      }
       scrollLandingToTop();
       mainEl.focus({ preventScroll: true });
     };
@@ -1382,6 +1405,10 @@ export function renderLandingHub({
             e.preventDefault();
             if (activeLandingPage) {
               navigateLandingPage(null, e, { preferBrandIcon: true });
+            } else if (mobileDeck && mobileDeck.isActive() && mobileDeck.getActiveIndex() > 0) {
+              setOpenDropdown(null);
+              setMobileMenuOpen(false);
+              mobileDeck.goToChapter(0);
             } else {
               playPageSwarmTransition(
                 shellEl?.parentElement || shellEl,
@@ -1408,41 +1435,82 @@ export function renderLandingHub({
     )
   );
 
+  const stickyCtaEl = !user
+    ? el(
+        'div',
+        { className: 'mobile-sticky-cta', role: 'region', 'aria-label': 'Quick start bar' },
+        el(
+          'div',
+          { className: 'mobile-sticky-cta-copy' },
+          el('strong', {}, 'DueToday'),
+          el('span', {}, 'Free for HKAA students, read-only sync')
+        ),
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px' } },
+          onOpenDemo
+            ? el(
+                'button',
+                { type: 'button', className: 'btn btn-outline btn-sm', onClick: onOpenDemo },
+                'Demo'
+              )
+            : null,
+          el(
+            'button',
+            { type: 'button', className: 'btn btn-primary btn-sm', disabled: !firebaseReady, onClick: handleGetStarted },
+            'Get started'
+          )
+        )
+      )
+    : null;
+
+  const mobileBottomDockEl = el('div', { className: 'mobile-landing-bottom-dock' });
+
   shellEl = el(
     'div',
     { className: 'landing-shell', id: 'top' },
     el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content'),
     topbarEl,
     mainEl,
-    !user
-      ? el(
-          'div',
-          { className: 'mobile-sticky-cta', role: 'region', 'aria-label': 'Quick start bar' },
-          el(
-            'div',
-            { className: 'mobile-sticky-cta-copy' },
-            el('strong', {}, 'DueToday'),
-            el('span', {}, 'Free for HKAA students, read-only sync')
-          ),
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '8px' } },
-            onOpenDemo
-              ? el(
-                  'button',
-                  { type: 'button', className: 'btn btn-outline btn-sm', onClick: onOpenDemo },
-                  'Demo'
-                )
-              : null,
-            el(
-              'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', disabled: !firebaseReady, onClick: handleGetStarted },
-              'Get started'
-            )
-          )
-        )
-      : null
+    mobileBottomDockEl
   );
+
+  if (detachMobileLandingDeck) {
+    detachMobileLandingDeck();
+    detachMobileLandingDeck = null;
+  }
+
+  mobileDeck = attachMobileLandingDeck({
+    shellEl,
+    mainEl,
+    topbarEl,
+    elFn: el,
+    iconFn: icon,
+    initialChapter: 0,
+    isSubpage: Boolean(activeLandingPage),
+    onScrollTop: scrollLandingToTop
+  });
+  detachMobileLandingDeck = () => {
+    mobileDeck?.destroy();
+  };
+
+  mobileBottomDockEl.appendChild(mobileDeck.barEl);
+  if (stickyCtaEl) {
+    mobileBottomDockEl.appendChild(stickyCtaEl);
+  }
+
+  shellEl.addEventListener('click', (e) => {
+    if (!mobileDeck || !mobileDeck.isActive()) return;
+    const anchor = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href^="#"]') : null;
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') || '';
+    if (href === '#main-content' || (topbarEl && topbarEl.contains(anchor))) return;
+    if (mobileDeck.goToChapterByTarget(href)) {
+      e.preventDefault();
+      setOpenDropdown(null);
+      setMobileMenuOpen(false);
+    }
+  });
 
   if (detachTopbarScrollAutoHide) {
     detachTopbarScrollAutoHide();
@@ -1767,8 +1835,20 @@ function renderFeaturesSection() {
 function renderInteractiveMotionShowcase({ onOpenDemo }) {
   let activeScene = 'sync';
   const stageHost = el('div', { className: 'showcase-stage' });
-  const tabSyncBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' }, icon('refresh', 14), 'Canvas Read-Only Sync');
-  const tabScanBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' }, icon('scan', 14), 'Timetable Screenshot Scan');
+  const tabSyncBtn = el(
+    'button',
+    { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' },
+    icon('refresh', 14),
+    el('span', { className: 'cta-label-full' }, 'Canvas Read-Only Sync'),
+    el('span', { className: 'cta-label-compact' }, 'Canvas Sync')
+  );
+  const tabScanBtn = el(
+    'button',
+    { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' },
+    icon('scan', 14),
+    el('span', { className: 'cta-label-full' }, 'Timetable Screenshot Scan'),
+    el('span', { className: 'cta-label-compact' }, 'Timetable Scan')
+  );
 
   function renderScene() {
     tabSyncBtn.className = `seg-btn${activeScene === 'sync' ? ' active' : ''}`;
@@ -2388,22 +2468,27 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
       { className: 'site-footer-grid' },
       el(
         'div',
-        { className: 'site-footer-col' },
+        { className: 'site-footer-col site-footer-brand-col' },
         el(
-          'a',
-          { href: '#top', className: 'brand-lockup brand-link' },
-          el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '32', height: '32' }),
-          el('span', { className: 'brand-name', style: { fontSize: '16px' } }, 'DueToday')
+          'div',
+          { className: 'site-footer-brand-row' },
+          el(
+            'a',
+            { href: '#top', className: 'brand-lockup brand-link' },
+            el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '32', height: '32' }),
+            el('span', { className: 'brand-name', style: { fontSize: '16px' } }, 'DueToday')
+          ),
+          el('span', { className: 'mono site-footer-mobile-build' }, buildLabel)
         ),
         el(
           'p',
-          { className: 'muted', style: { margin: '0', fontSize: '13.5px', maxWidth: '340px' } },
+          { className: 'muted site-footer-blurb', style: { margin: '0', fontSize: '13.5px', maxWidth: '340px' } },
           'DueToday (duetodays.com) — an independent student academic planner uniting Canvas LMS deadlines, schedules, live grades, focus sessions, and study notes.'
         )
       ),
       el(
         'div',
-        { className: 'site-footer-col' },
+        { className: 'site-footer-col site-footer-links-col' },
         el('span', { className: 'site-footer-heading' }, 'Product'),
         el('a', { href: '#features', className: 'site-footer-link' }, 'Features'),
         el('a', { href: '#canvas-setup', className: 'site-footer-link' }, 'Connecting Canvas'),
@@ -2413,7 +2498,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
       ),
       el(
         'div',
-        { className: 'site-footer-col' },
+        { className: 'site-footer-col site-footer-links-col' },
         el('span', { className: 'site-footer-heading' }, 'Legal & Support'),
         el(
           'a',
@@ -2446,7 +2531,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           'a',
           {
             href: `mailto:${SUPPORT_EMAIL}`,
-            className: 'site-footer-link'
+            className: 'site-footer-link site-footer-email-link'
           },
           SUPPORT_EMAIL
         ),
@@ -2454,7 +2539,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           'button',
           {
             type: 'button',
-            className: 'site-footer-link',
+            className: 'site-footer-link site-footer-feedback-btn',
             style: { background: 'transparent', border: '0', padding: '0', textAlign: 'left', font: 'inherit', cursor: 'pointer' },
             onClick: () => {
               if (typeof onOpenFeedback === 'function') {
@@ -2464,15 +2549,16 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
               }
             }
           },
-          'Send feedback directly to DueToday'
+          el('span', { className: 'cta-label-full' }, 'Send feedback directly to DueToday'),
+          el('span', { className: 'cta-label-compact' }, 'Feedback')
         )
       )
     ),
     el(
       'div',
       { className: 'site-footer-bottom' },
-      el('span', {}, `© ${currentYear} DueToday (duetodays.com), made by Jeffrey, independent student project`),
-      el('span', { className: 'mono', style: { fontSize: '12px' } }, buildLabel)
+      el('span', { className: 'site-footer-copyright' }, `© ${currentYear} DueToday (duetodays.com), made by Jeffrey, independent student project`),
+      el('span', { className: 'mono site-footer-build', style: { fontSize: '12px' } }, buildLabel)
     )
   );
 }

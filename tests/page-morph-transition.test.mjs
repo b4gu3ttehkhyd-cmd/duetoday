@@ -198,18 +198,18 @@ test('runPageMorphTransition respects prefers-reduced-motion by switching immedi
   assert.equal(env.scrollCalls.length, 0);
 });
 
-test('landing.js and app.js wire runPageMorphTransition across dropdown/internal pages without auto-scrolling', () => {
+test('landing.js and app.js wire playPageSwarmTransition across dropdown/internal pages without auto-scrolling', () => {
   const landingSrc = fs.readFileSync(path.resolve('web/js/landing.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve('web/js/app.js'), 'utf8');
   const cssSrc = fs.readFileSync(path.resolve('web/styles.css'), 'utf8');
 
-  assert.match(landingSrc, /import\s*\{\s*runPageMorphTransition\s*\}\s*from\s*'\.\/motion-effects\.js\?v=1'/);
-  assert.match(landingSrc, /runPageMorphTransition\(triggerElOrEvent,\s*applyPageSwap/);
+  assert.match(landingSrc, /import\s*\{\s*playPageSwarmTransition\s*\}\s*from\s*'\.\/swarm-intro\.js(?:\?v=\d+)?'/);
+  assert.match(landingSrc, /playPageSwarmTransition\([\s\S]*?applyPageSwap/);
   assert.match(landingSrc, /navigateLandingPage\(opt\.pageId,\s*e\)/);
   assert.doesNotMatch(landingSrc, /behavior:\s*'smooth'/, 'Landing navigation must never smooth-scroll automatically');
   assert.doesNotMatch(landingSrc, /scrollIntoView/, 'Landing navigation must never auto-scroll elements into view');
 
-  assert.match(appSrc, /runPageMorphTransition/);
+  assert.match(appSrc, /playPageSwarmTransition/);
   assert.match(appSrc, /suppressSwarmIntroForCurrentLoad/);
   assert.match(cssSrc, /@view-transition\s*\{\s*navigation:\s*auto;\s*\}/);
   assert.match(cssSrc, /html\.route-wiping,\s*html\.route-wiping body\s*\{\s*overflow-x:\s*clip;/);
