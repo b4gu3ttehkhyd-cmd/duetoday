@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import {
   applyTriggerOriginToElement,
   attachNoteDragLift,
@@ -49,7 +49,7 @@ import {
   resolveGreetingName,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import {
   clearPendingEmailLinkUrl,
   clearPresenceSessionCache,
@@ -119,7 +119,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=108';
+} from './modals.js?v=109';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
 import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
 import {
@@ -128,7 +128,7 @@ import {
   openAccessibilityModal
 } from './accessibility-modal.js?v=4';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=20';
-import { renderOnboardingWizardModal } from './onboarding.js?v=2';
+import { renderOnboardingWizardModal } from './onboarding.js?v=3';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -147,8 +147,8 @@ import {
   loadSavedCanvasConnection,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=56';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=61';
+} from './canvas.js?v=57';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=62';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -185,15 +185,15 @@ import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import {
   renderAssignmentDetailScreen,
   renderCanvasFilePreviewModal
-} from './assignment-detail.js?v=4';
-import { parseSafeAssignmentContent } from './assignment-content.js?v=1';
-import { renderWorkspaceSearchModal } from './workspace-search.js?v=1';
+} from './assignment-detail.js?v=5';
+import { parseSafeAssignmentContent } from './assignment-content.js?v=2';
+import { renderWorkspaceSearchModal } from './workspace-search.js?v=2';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=2';
-import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
+import { attachRubberBandOverscroll } from './rubber-band.js?v=2';
 import {
   LOCAL_WORKSPACE_UID,
   isLocalWorkspaceSessionActive,
@@ -7912,7 +7912,7 @@ function renderModal() {
           navigateToTab('classes');
           openModal({ type: 'class', session });
         },
-        onSelectAnnouncement: (ann) => openAnnouncementDetailModal(ann),
+        onSelectAnnouncement: (ann) => openAnnouncementDetail(ann),
         onSelectNote: (note) => openNoteDetailScreen(note)
       })
     );

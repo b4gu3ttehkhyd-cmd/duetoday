@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=87';
 import {
   courseColor,
   formatAssignmentGrade,
@@ -14,11 +14,11 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   parseTeacherComments
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import {
   isPreviewableMimeOrName,
   parseSafeAssignmentContent
-} from './assignment-content.js?v=1';
+} from './assignment-content.js?v=2';
 
 function formatItemTypeLabel(raw) {
   const map = {

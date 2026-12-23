@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes

@@ -1,4 +1,4 @@
-import { isSafeExternalUrl } from './dom.js?v=86';
+import { isSafeExternalUrl } from './dom.js?v=87';
 
 /**
  * Strict XSS-safe Canvas assignment content parser, HTML sanitizer,

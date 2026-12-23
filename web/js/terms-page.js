@@ -1,4 +1,4 @@
-import { el } from './dom.js?v=86';
+import { el } from './dom.js?v=87';
 import { TERMS_OF_USE_CONTENT, buildTermsContentNodes } from './terms-content.js?v=1';
 
 /**

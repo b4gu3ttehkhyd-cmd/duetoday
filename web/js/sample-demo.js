@@ -1,8 +1,8 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import {
   findCourseForClassSession,
   formatAnnouncementsHeaderMeta
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import {
   enhanceLiquidGlassSliders,
   getLiquidGlassBottomNav,
@@ -15,7 +15,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
+import { attachRubberBandOverscroll } from './rubber-band.js?v=2';
 import { playPageSwarmTransition } from './swarm-intro.js?v=9';
 
 /**

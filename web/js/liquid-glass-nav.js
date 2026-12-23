@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=86';
+import { el, icon } from './dom.js?v=87';
 import {
   computeSliderWheelStepFraction,
   normalizeWheelDelta,
   resolveHorizontalContainerWheelDelta,
   stepCriticallyDamped
 } from './wheel-scroll.js?v=3';
-import { createWheelInputClassifier } from './rubber-band.js?v=1';
+import { createWheelInputClassifier } from './rubber-band.js?v=2';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock

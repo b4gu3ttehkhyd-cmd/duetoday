@@ -6,7 +6,7 @@
  * unavailable or blocked.
  */
 import { isDailyRecurringNote, resolveMinuteOfDay } from './note-reminder.js?v=2';
-import { currentIsoDayOfWeek, formatMinuteOfDay, isItemDone } from './formatters.js?v=33';
+import { currentIsoDayOfWeek, formatMinuteOfDay, isItemDone } from './formatters.js?v=34';
 
 const FIRED_STORAGE_KEY = 'duetoday_fired_reminders_v1';
 

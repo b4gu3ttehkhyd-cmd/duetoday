@@ -17,7 +17,7 @@ import {
 import {
   createWheelInputClassifier,
   createWheelRubberBandEngine
-} from './rubber-band.js?v=1';
+} from './rubber-band.js?v=2';
 
 const LINE_DELTA_PX = 24;
 const PAGE_DELTA_PX = 120;
