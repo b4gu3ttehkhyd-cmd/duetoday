@@ -372,6 +372,17 @@ let activeRubberBandDetach = null;
 let activeOverlayRubberBandDetach = null;
 let browserReminderScheduler = null;
 
+function detachActiveRubberBands() {
+  if (activeRubberBandDetach) {
+    activeRubberBandDetach();
+    activeRubberBandDetach = null;
+  }
+  if (activeOverlayRubberBandDetach) {
+    activeOverlayRubberBandDetach();
+    activeOverlayRubberBandDetach = null;
+  }
+}
+
 const STARTUP_INIT_FIREBASE_TIMEOUT_MS = 8500;
 const STARTUP_EMAIL_LINK_TIMEOUT_MS = 8000;
 const STARTUP_AUTH_WATCHDOG_TIMEOUT_MS = 6500;
@@ -3177,6 +3188,7 @@ function render() {
       if (labelEl) labelEl.textContent = 'Loading DueToday…';
       return;
     }
+    detachActiveRubberBands();
     appRoot.replaceChildren(createBootScreenNode('Loading DueToday…', { mode: hasCompletedInitialBoot ? 'loading' : 'boot' }));
     return;
   }
@@ -3188,6 +3200,7 @@ function render() {
     // Ignore watchdog handoff errors
   }
   if (state.demoMode) {
+    detachActiveRubberBands();
     appRoot.replaceChildren();
     appRoot.appendChild(
       renderInteractiveDemoShell({
@@ -3227,6 +3240,7 @@ function render() {
   }
 
   if (state.showLanding || !state.user) {
+    detachActiveRubberBands();
     appRoot.replaceChildren();
     const animateEnter = !landingAnimDone;
     landingAnimDone = true;
@@ -3310,14 +3324,7 @@ function render() {
     (lastRenderedTab !== null && lastRenderedTab !== state.activeTab);
   lastRenderedTab = state.activeTab;
 
-  if (activeRubberBandDetach) {
-    activeRubberBandDetach();
-    activeRubberBandDetach = null;
-  }
-  if (activeOverlayRubberBandDetach) {
-    activeOverlayRubberBandDetach();
-    activeOverlayRubberBandDetach = null;
-  }
+  detachActiveRubberBands();
 
   const existingShell =
     appRoot.firstElementChild &&
@@ -3345,11 +3352,12 @@ function render() {
       onReveal: wakeLiquidGlassStage
     });
   }
-  const detailOverlay = appRoot.querySelector('.note-detail-overlay');
+  const detailOverlay = appRoot.querySelector('.note-detail-overlay:not(.closing)');
   if (detailOverlay) {
-    const detailInner = detailOverlay.firstElementChild;
-    if (detailInner) {
-      activeOverlayRubberBandDetach = attachRubberBandOverscroll(detailOverlay, detailInner);
+    const detailScroll = detailOverlay.querySelector('.note-detail-scroll') || detailOverlay;
+    const detailContent = detailOverlay.querySelector('.note-detail-content') || detailOverlay.firstElementChild;
+    if (detailScroll && detailContent) {
+      activeOverlayRubberBandDetach = attachRubberBandOverscroll(detailScroll, detailContent);
     }
   }
   const newRail = appRoot.querySelector('.desktop-rail');
