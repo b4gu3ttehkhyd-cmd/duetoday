@@ -366,10 +366,10 @@ export function renderOnboardingWizardModal({
     },
     el(
       'div',
-      { className: 'modal-sheet modal-sheet-auth' },
+      { className: 'modal-sheet modal-sheet-auth modal-sheet-structured' },
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between modal-header' },
         el('h2', { className: 'heading-md' }, 'Welcome to DueToday'),
         el(
           'button',
@@ -385,9 +385,8 @@ export function renderOnboardingWizardModal({
           icon('close', 18)
         )
       ),
-      progressHost,
-      contentHost,
-      footerHost
+      el('div', { className: 'modal-body' }, progressHost, contentHost),
+      el('div', { className: 'modal-footer' }, footerHost)
     )
   );
   return backdrop;

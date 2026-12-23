@@ -534,10 +534,10 @@ export function renderCanvasConnectModal({
     },
     el(
       'div',
-      { className: 'modal-sheet' },
+      { className: 'modal-sheet modal-sheet-structured' },
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between modal-header' },
         headerTitle,
         el(
           'button',
@@ -545,9 +545,8 @@ export function renderCanvasConnectModal({
           icon('close', 20)
         )
       ),
-      progressHost,
-      bodyHost,
-      footerHost
+      el('div', { className: 'modal-body' }, progressHost, bodyHost),
+      el('div', { className: 'modal-footer' }, footerHost)
     )
   );
 
