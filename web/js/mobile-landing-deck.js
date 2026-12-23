@@ -4,20 +4,22 @@
  * Wraps the 5 existing landing sections (Overview, Features, Setup, Get App, FAQ)
  * inside a tall continuous scroll track with a sticky viewport stage.
  *
- * Performance & visual choreography guarantees:
- * - Passive native scroll (never preventDefault on wheel or touch).
- * - Tight, frame-rate-independent exponential damping with clamped dt and
- *   proportional fast-scroll catch-up so slow, normal, and fast scrolling all
- *   track immediately without lagging, sticking, or jumping.
- * - Pure GPU-composited `transform: translate3d(...) scale(...)` and `opacity`
- *   only during scroll (no `clip-path`, `filter`, `blur`, `display` toggling,
- *   or layout reads/writes inside the animation loop).
- * - Active & adjacent-only rendering: inactive scenes stay `visibility: hidden`,
- *   `pointer-events: none`, and have `will-change` removed.
- * - Whole-section scale stays >= 0.965 (text stays readable); outgoing text
- *   clears completely before incoming text enters while the visual anchor
- *   carries the midpoint morph.
- * - Cached measurements updated on setup and window resize only.
+ * Zero-stuck / zero-hitch architecture:
+ * - Direct 1:1 native scroll mapping (coalesced to one rAF per scroll frame) so
+ *   trackpad, mouse wheel, touch, keyboard, and scrollbar drag stay physically
+ *   locked to the morph with zero lag, pause, or catch-up jump.
+ * - Zero dead zones: `shortHoldSpan = 0` and linear/continuous motion curves so
+ *   every single pixel from morph start to morph end produces visible movement.
+ * - Transform-only movement on full-screen scene containers (no giant-scene
+ *   opacity compositing groups); crossfades only the smaller visual/copy layers
+ *   with zero overlapping ghost text and whole-section scale >= 0.965.
+ * - Pre-promotes only the active and adjacent scene before a transition boundary
+ *   so frame 1 never hitches; all other scenes stay visibility:hidden,
+ *   pointer-events:none, and unpromoted.
+ * - Bypasses WebGL liquid-glass tracking & expensive backdrop-filter blur on
+ *   landing scenes while scrolling/morphing via a single stage class (avoiding
+ *   per-boundary MutationObserver rescans), restoring full glass cleanly on settle.
+ * - Zero layout reads/writes in the scroll loop; measurements cached on setup/resize.
  * - Falls back to a clean non-animated stacked layout under prefers-reduced-motion.
  */
 
@@ -51,24 +53,24 @@ export const MOBILE_LANDING_CHAPTERS = Object.freeze([
   })
 ]);
 
-export const DEFAULT_DAMPING_LAMBDA = 22;
-export const DEFAULT_MAX_DT_MS = 33.3333;
-export const DEFAULT_SETTLE_EPSILON = 0.00025;
-export const DEFAULT_MORPH_VIEWPORT_RATIO = 1.15;
-export const DEFAULT_MORPH_MIN_SPAN_PX = 680;
-export const DEFAULT_MORPH_MAX_SPAN_PX = 1080;
+export const DEFAULT_MORPH_VIEWPORT_RATIO = 0.95;
+export const DEFAULT_MORPH_MIN_SPAN_PX = 560;
+export const DEFAULT_MORPH_MAX_SPAN_PX = 860;
+export const PRE_PROMOTE_MARGIN_PX = 280;
 export const MIN_SECTION_SCALE = 0.965;
+const BUSY_SETTLE_DELAY_MS = 140;
 
 const VISUAL_LAYER_SELECTOR = [
   '.hero-preview-window',
   '.feature-grid',
-  '.motion-showcase-stage',
+  '.showcase-band',
   '.workflow-grid',
-  '.canvas-walkthrough-grid',
+  '.canvas-steps-grid',
   '.platform-grid',
-  '.changelog-grid',
+  '.proof-grid',
   '.faq-list',
-  '.closing-cta-card'
+  '.closing-cta-card',
+  '.site-footer'
 ].join(', ');
 
 const COPY_LAYER_SELECTOR = [
@@ -112,59 +114,24 @@ export function resolveMobileChapterIndex(target) {
   return -1;
 }
 
-export function smoothstep(t) {
-  const x = clamp(t, 0, 1);
-  return x * x * (3 - 2 * x);
-}
-
-export function smoothstepRange(t, edge0, edge1) {
+export function linearRange(t, edge0, edge1) {
   if (edge1 <= edge0) return t >= edge1 ? 1 : 0;
-  return smoothstep((t - edge0) / (edge1 - edge0));
+  return clamp((t - edge0) / (edge1 - edge0), 0, 1);
 }
 
 /**
- * Tight frame-rate-independent exponential damping with clamped frame delta
- * and proportional fast-scroll catch-up. Follows slow scrolling smoothly and
- * tracks fast flicks / scrollbar drags without lagging then skipping.
+ * Direct scroll-locked progress step (no laggy trailing damping that can
+ * create a visible pause or catch-up jump behind native OS scroll).
  */
-export function stepLerpProgress(
-  current,
-  target,
-  {
-    lambda = DEFAULT_DAMPING_LAMBDA,
-    dtMs = 16.6667,
-    maxDtMs = DEFAULT_MAX_DT_MS,
-    epsilon = DEFAULT_SETTLE_EPSILON
-  } = {}
-) {
-  const cur = clamp(current, 0, 1);
+export function stepLerpProgress(current, target) {
   const tgt = clamp(target, 0, 1);
-  const diff = tgt - cur;
-  const dist = Math.abs(diff);
-
-  if (dist <= epsilon) {
-    return { value: tgt, settled: true };
-  }
-
-  const safeDtSec = clamp(Number(dtMs) || 16.6667, 4, maxDtMs) / 1000;
-  const safeLambda = Math.max(4, Number(lambda) || DEFAULT_DAMPING_LAMBDA);
-  const baseAlpha = 1 - Math.exp(-safeLambda * safeDtSec);
-
-  // Proportional catch-up when scrolling fast so large jumps stay tight and smooth
-  const catchUpBoost = dist > 0.03 ? clamp((dist - 0.03) * 4.2, 0, 0.55) : 0;
-  const alpha = clamp(baseAlpha + catchUpBoost, baseAlpha, 0.86);
-
-  const next = cur + diff * alpha;
-  if (Math.abs(tgt - next) <= epsilon) {
-    return { value: tgt, settled: true };
-  }
-  return { value: clamp(next, 0, 1), settled: false };
+  return { value: tgt, settled: true };
 }
 
 /**
  * Compute cached scroll-track timeline segments from measured viewport and
- * section content heights. Generous morph spans prevent normal/fast scrolling
- * from flying past sections.
+ * section content heights. Zero dead-zone hold spans so scrolling begins
+ * moving content immediately from the first pixel.
  */
 export function buildScrollMorphLayout({
   viewportHeight = 800,
@@ -187,7 +154,6 @@ export function buildScrollMorphLayout({
           DEFAULT_MORPH_MAX_SPAN_PX
         )
   );
-  const shortHoldSpan = Math.round(clamp(safeViewportH * 0.14, 72, 140));
 
   const segments = [];
   let cursorY = 0;
@@ -195,9 +161,8 @@ export function buildScrollMorphLayout({
   for (let i = 0; i < count; i += 1) {
     const rawH = Math.max(0, Number(sectionHeights[i]) || usableHeight);
     const panSpan = Math.max(0, Math.ceil(rawH - usableHeight));
-    const scrollSpan = panSpan > 0 ? panSpan : shortHoldSpan;
     const panStartY = cursorY;
-    const panEndY = panStartY + scrollSpan;
+    const panEndY = panStartY + panSpan;
     const hasNext = i < count - 1;
     const morphStartY = panEndY;
     const morphEndY = hasNext ? morphStartY + morphSpan : panEndY;
@@ -207,7 +172,7 @@ export function buildScrollMorphLayout({
       id: MOBILE_LANDING_CHAPTERS[i]?.id || `section-${i}`,
       contentHeight: rawH,
       panSpan,
-      scrollSpan,
+      scrollSpan: panSpan,
       panStartY,
       panEndY,
       morphStartY,
@@ -235,15 +200,18 @@ export function buildScrollMorphLayout({
 
 /**
  * Pure evaluator mapping normalized scroll progress `progress ∈ [0, 1]`
- * (and cached layout) to transform & opacity states for the active (and at most
- * one adjacent transitioning) section.
+ * to transform-only scene motion and smaller visual/copy layer crossfades.
  *
- * Choreography across a transition `rawT ∈ [0, 1]`:
- * - Outgoing text leaves cleanly over [0.00, 0.34] (gone before midpoint).
- * - Visual anchor morphs smoothly across [0.06, 0.92] with a tight handoff
- *   around [0.34, 0.66] (visual scales 1 -> 0.86 out, 0.86 -> 1 in).
- * - Incoming text enters cleanly over [0.56, 0.92] (zero overlap with outgoing text).
- * - Whole-section scale stays in [0.965, 1.0] so text never shrinks tiny.
+ * Zero-dead-zone choreography across `rawT ∈ [0, 1]`:
+ * - From `rawT = 0.00` onward: outgoing scene glides upward continuously,
+ *   outgoing visual lifts/scales/fades immediately over [0.00, 0.56], and
+ *   outgoing copy clears cleanly over [0.00, 0.36].
+ * - Over [0.28, 1.00]: incoming visual glides/scales/fades smoothly in from
+ *   the matching anchor position and settles continuously through `rawT = 1.00`.
+ * - Over [0.46, 1.00]: incoming copy enters cleanly after outgoing copy is
+ *   completely gone (zero overlapping ghost text).
+ * - Whole-section scale stays >= 0.965; only active and at most one adjacent
+ *   scene are ever visible or promoted.
  */
 export function evaluateScrollMorphState(progress, layout) {
   const safeProgress = clamp(progress, 0, 1);
@@ -266,10 +234,10 @@ export function evaluateScrollMorphState(progress, layout) {
     index: seg.index,
     id: seg.id,
     visible: false,
+    promoted: false,
     transitioning: false,
     interactive: false,
     zIndex: 0,
-    opacity: 0,
     sceneY: 0,
     sceneScale: 1,
     panY: 0,
@@ -287,21 +255,23 @@ export function evaluateScrollMorphState(progress, layout) {
     const seg = segments[i];
     const isLast = i === count - 1;
 
-    // Case 1: Inside chapter i's pan / reading range (only 1 scene active & visible)
-    if (
+    // Case 1: Inside chapter i's pan / resting range
+    const inPanRange =
       (i === 0 && virtualScrollY <= seg.panEndY) ||
-      (virtualScrollY >= seg.panStartY && (virtualScrollY <= seg.panEndY || isLast))
-    ) {
-      const span = Math.max(1, seg.panEndY - seg.panStartY);
-      const localP = clamp((virtualScrollY - seg.panStartY) / span, 0, 1);
-      const panY = seg.panSpan > 0 ? localP * seg.panSpan : 0;
+      (virtualScrollY >= seg.panStartY && (virtualScrollY <= seg.panEndY || isLast));
+
+    if (inPanRange && !(virtualScrollY === seg.panEndY && !isLast && seg.panSpan === 0 && virtualScrollY > 0)) {
+      const panY =
+        seg.panSpan > 0
+          ? clamp((virtualScrollY - seg.panStartY) / seg.panSpan, 0, 1) * seg.panSpan
+          : 0;
 
       const s = scenes[i];
       s.visible = true;
+      s.promoted = true;
       s.transitioning = false;
       s.interactive = true;
       s.zIndex = 2;
-      s.opacity = 1;
       s.sceneY = 0;
       s.sceneScale = 1;
       s.panY = panY;
@@ -311,6 +281,15 @@ export function evaluateScrollMorphState(progress, layout) {
       s.copyOpacity = 1;
       s.copyY = 0;
 
+      // Pre-promote ONLY the single closest adjacent scene within PRE_PROMOTE_MARGIN_PX
+      const distToNext = !isLast ? seg.panEndY - virtualScrollY : Infinity;
+      const distToPrev = i > 0 ? virtualScrollY - seg.panStartY : Infinity;
+      if (distToNext <= PRE_PROMOTE_MARGIN_PX && distToNext <= distToPrev && i + 1 < count) {
+        scenes[i + 1].promoted = true;
+      } else if (distToPrev <= PRE_PROMOTE_MARGIN_PX && i - 1 >= 0) {
+        scenes[i - 1].promoted = true;
+      }
+
       activeIndex = i;
       break;
     }
@@ -318,49 +297,47 @@ export function evaluateScrollMorphState(progress, layout) {
     // Case 2: Continuous morph band between adjacent chapters i and i + 1
     if (!isLast && virtualScrollY > seg.morphStartY && virtualScrollY < seg.morphEndY) {
       const rawT = clamp((virtualScrollY - seg.morphStartY) / Math.max(1, seg.morphSpan), 0, 1);
-      const eased = smoothstep(rawT);
 
-      // Outgoing chapter i
-      const outSceneOpacity = 1 - smoothstepRange(rawT, 0.34, 0.62);
-      const outCopyExit = smoothstepRange(rawT, 0.0, 0.34);
-      const outVisMorph = smoothstepRange(rawT, 0.06, 0.62);
-      const outVisOpacity = 1 - smoothstepRange(rawT, 0.30, 0.60);
+      // Outgoing chapter i — immediate continuous motion from rawT = 0.00
+      const outVisMove = linearRange(rawT, 0.0, 0.58);
+      const outVisOpacity = 1 - linearRange(rawT, 0.0, 0.56);
+      const outCopyExit = linearRange(rawT, 0.0, 0.36);
 
       const outS = scenes[i];
-      outS.visible = outSceneOpacity > 0.002;
+      outS.visible = rawT < 0.58;
+      outS.promoted = true;
       outS.transitioning = outS.visible;
       outS.interactive = rawT < 0.5;
       outS.zIndex = rawT < 0.5 ? 2 : 1;
-      outS.opacity = outSceneOpacity;
-      outS.sceneY = -eased * 20;
-      outS.sceneScale = 1 - eased * (1 - MIN_SECTION_SCALE);
+      outS.sceneY = -rawT * 64;
+      outS.sceneScale = 1 - rawT * (1 - MIN_SECTION_SCALE);
       outS.panY = seg.panSpan;
       outS.visualOpacity = outVisOpacity;
-      outS.visualY = -outVisMorph * 42;
-      outS.visualScale = 1 - outVisMorph * 0.14;
+      outS.visualY = -outVisMove * 48;
+      outS.visualScale = 1 - outVisMove * 0.13;
       outS.copyOpacity = 1 - outCopyExit;
-      outS.copyY = -outCopyExit * 26;
+      outS.copyY = -outCopyExit * 32;
 
-      // Incoming chapter i + 1
-      const inSceneOpacity = smoothstepRange(rawT, 0.38, 0.66);
-      const inCopyEnter = smoothstepRange(rawT, 0.56, 0.92);
-      const inVisMorph = smoothstepRange(rawT, 0.36, 0.92);
-      const inVisOpacity = smoothstepRange(rawT, 0.38, 0.68);
+      // Incoming chapter i + 1 — smooth visual handoff and continuous settle through rawT = 1.00
+      const inSceneMove = linearRange(rawT, 0.24, 1.0);
+      const inVisMove = linearRange(rawT, 0.28, 1.0);
+      const inVisOpacity = linearRange(rawT, 0.28, 0.72);
+      const inCopyEnter = linearRange(rawT, 0.46, 1.0);
 
       const inS = scenes[i + 1];
-      inS.visible = inSceneOpacity > 0.002;
+      inS.visible = rawT > 0.28;
+      inS.promoted = true;
       inS.transitioning = inS.visible;
       inS.interactive = rawT >= 0.5;
       inS.zIndex = rawT >= 0.5 ? 2 : 1;
-      inS.opacity = inSceneOpacity;
-      inS.sceneY = (1 - eased) * 20;
-      inS.sceneScale = MIN_SECTION_SCALE + eased * (1 - MIN_SECTION_SCALE);
+      inS.sceneY = (1 - inSceneMove) * 64;
+      inS.sceneScale = MIN_SECTION_SCALE + inSceneMove * (1 - MIN_SECTION_SCALE);
       inS.panY = 0;
       inS.visualOpacity = inVisOpacity;
-      inS.visualY = (1 - inVisMorph) * 42;
-      inS.visualScale = 0.86 + inVisMorph * 0.14;
+      inS.visualY = (1 - inVisMove) * 48;
+      inS.visualScale = 0.87 + inVisMove * 0.13;
       inS.copyOpacity = inCopyEnter;
-      inS.copyY = (1 - inCopyEnter) * 26;
+      inS.copyY = (1 - inCopyEnter) * 32;
 
       activeIndex = rawT >= 0.5 ? i + 1 : i;
       morphPair = { from: i, to: i + 1, progress: rawT };
@@ -489,11 +466,13 @@ export function attachMobileLandingDeck({
   let targetProgress = 0;
   let currentProgress = 0;
   let rafId = 0;
-  let lastFrameAt = 0;
   let measureRafId = 0;
+  let busySettleTimer = null;
+  let stageBusy = false;
+  let inMorphPair = false;
   let lastRenderedActiveIndex = -1;
 
-  // Minimal floating progress indicator (no Prev/Next buttons, no click-to-next cue)
+  // Minimal floating progress indicator
   const labelEl = elFn(
     'span',
     { className: 'mobile-chapter-title' },
@@ -580,7 +559,6 @@ export function attachMobileLandingDeck({
       window.cancelAnimationFrame(rafId);
     }
     rafId = 0;
-    lastFrameAt = 0;
   }
 
   function stopMeasureRaf() {
@@ -592,6 +570,47 @@ export function attachMobileLandingDeck({
       window.cancelAnimationFrame(measureRafId);
     }
     measureRafId = 0;
+  }
+
+  function clearBusyTimer() {
+    if (busySettleTimer !== null) {
+      clearTimeout(busySettleTimer);
+      busySettleTimer = null;
+    }
+  }
+
+  // Sync inactive-scene sr-pending classes ONLY when settled (never per chapter boundary mid-scroll)
+  function syncSettledSceneWebglClasses() {
+    for (let i = 0; i < sceneEntries.length; i += 1) {
+      const entry = sceneEntries[i];
+      const shouldSkipWebgl = entry.wasVisible !== true;
+      if (entry.webglPending !== shouldSkipWebgl) {
+        entry.webglPending = shouldSkipWebgl;
+        entry.sceneEl.classList?.toggle('sr-pending', shouldSkipWebgl);
+      }
+    }
+  }
+
+  // Pause WebGL glass tracking & backdrop-filter once at scroll/morph start; restore cleanly when settled
+  function setStageBusy(busy) {
+    if (!stageEl || stageBusy === busy) return;
+    stageBusy = busy;
+    stageEl.classList?.toggle('is-morph-busy', busy);
+    stageEl.classList?.toggle('sr-pending', busy);
+    if (!busy) {
+      syncSettledSceneWebglClasses();
+    }
+  }
+
+  function scheduleBusyRelease() {
+    clearBusyTimer();
+    if (inMorphPair) return;
+    busySettleTimer = setTimeout(() => {
+      busySettleTimer = null;
+      if (!destroyed && !inMorphPair) {
+        setStageBusy(false);
+      }
+    }, BUSY_SETTLE_DELAY_MS);
   }
 
   function updateIndicator(nextIndex, progressValue) {
@@ -621,6 +640,9 @@ export function attachMobileLandingDeck({
   function unwrapMorphTrack() {
     stopRaf();
     stopMeasureRaf();
+    clearBusyTimer();
+    stageBusy = false;
+    inMorphPair = false;
 
     if (trackEl && mainEl) {
       const trackInMain =
@@ -631,11 +653,9 @@ export function attachMobileLandingDeck({
           const entry = sceneEntries[i];
           for (let j = 0; j < entry.visualNodes.length; j += 1) {
             clearMorphInlineStyles(entry.visualNodes[j]);
-            entry.visualNodes[j].classList?.remove('detail-anim-stagger', 'sr-pending', 'sr-animating');
           }
           for (let j = 0; j < entry.copyNodes.length; j += 1) {
             clearMorphInlineStyles(entry.copyNodes[j]);
-            entry.copyNodes[j].classList?.remove('detail-anim-stagger', 'sr-pending', 'sr-animating');
           }
           for (let j = 0; j < entry.originalNodes.length; j += 1) {
             const orig = entry.originalNodes[j];
@@ -664,43 +684,50 @@ export function attachMobileLandingDeck({
     lastRenderedActiveIndex = -1;
   }
 
-  function applyWillChange(entry, activeTransitioning) {
-    if (entry.hadWillChange === activeTransitioning) return;
-    entry.hadWillChange = activeTransitioning;
-    const wc = activeTransitioning ? 'transform, opacity' : '';
-    setStyleIfChanged(entry.sceneEl, 'willChange', wc);
+  function applyPromotion(entry, promoted) {
+    if (entry.wasPromoted === promoted) return;
+    entry.wasPromoted = promoted;
+    const sceneWc = promoted ? 'transform' : '';
+    const layerWc = promoted ? 'transform, opacity' : '';
+    setStyleIfChanged(entry.sceneEl, 'willChange', sceneWc);
+    setStyleIfChanged(entry.sheetEl, 'willChange', sceneWc);
     for (let j = 0; j < entry.visualNodes.length; j += 1) {
-      setStyleIfChanged(entry.visualNodes[j], 'willChange', wc);
+      setStyleIfChanged(entry.visualNodes[j], 'willChange', layerWc);
     }
     for (let j = 0; j < entry.copyNodes.length; j += 1) {
-      setStyleIfChanged(entry.copyNodes[j], 'willChange', wc);
+      setStyleIfChanged(entry.copyNodes[j], 'willChange', layerWc);
     }
   }
 
-  function applyMorphFrame(progressValue) {
+  function applyMorphFrame(progressValue, { fromScroll = false } = {}) {
     if (!cachedLayout || sceneEntries.length === 0) return;
 
     const state = evaluateScrollMorphState(progressValue, cachedLayout);
+    inMorphPair = Boolean(state.morphPair);
     updateIndicator(state.activeIndex, state.progress);
+
+    if (fromScroll || inMorphPair) {
+      setStageBusy(true);
+      scheduleBusyRelease();
+    } else if (!stageBusy) {
+      // At initial/snap rest, keep inactive scenes skipped by WebGL
+    }
 
     for (let i = 0; i < sceneEntries.length; i += 1) {
       const entry = sceneEntries[i];
       const s = state.scenes[i];
       if (!s) continue;
 
+      // Pre-promote only the active and at most one adjacent scene before transition boundary
+      applyPromotion(entry, s.promoted);
+
       if (!s.visible) {
         if (entry.wasVisible !== false) {
           entry.wasVisible = false;
           entry.wasInteractive = false;
-          entry.wasMorphing = false;
-          applyWillChange(entry, false);
-          setStyleIfChanged(entry.sheetEl, 'willChange', '');
           setStyleIfChanged(entry.sceneEl, 'visibility', 'hidden');
-          setStyleIfChanged(entry.sceneEl, 'opacity', '0');
           setStyleIfChanged(entry.sceneEl, 'pointerEvents', 'none');
           setStyleIfChanged(entry.sceneEl, 'zIndex', '0');
-          entry.sceneEl.classList?.add('sr-pending');
-          entry.sceneEl.classList?.remove('sr-animating');
           entry.sceneEl.setAttribute('aria-hidden', 'true');
           entry.sceneEl.setAttribute('data-morph-visible', 'false');
         }
@@ -710,17 +737,7 @@ export function attachMobileLandingDeck({
       if (entry.wasVisible !== true) {
         entry.wasVisible = true;
         setStyleIfChanged(entry.sceneEl, 'visibility', 'visible');
-        setStyleIfChanged(entry.sheetEl, 'willChange', 'transform');
-        entry.sceneEl.classList?.remove('sr-pending');
         entry.sceneEl.setAttribute('data-morph-visible', 'true');
-      }
-
-      // Only apply will-change & WebGL opacity tracking to the 1-2 scenes currently transitioning
-      const isMorphing = s.transitioning;
-      applyWillChange(entry, isMorphing);
-      if (entry.wasMorphing !== isMorphing) {
-        entry.wasMorphing = isMorphing;
-        entry.sceneEl.classList?.toggle('sr-animating', isMorphing);
       }
 
       if (entry.wasInteractive !== s.interactive) {
@@ -729,8 +746,8 @@ export function attachMobileLandingDeck({
         entry.sceneEl.setAttribute('aria-hidden', s.interactive ? 'false' : 'true');
       }
 
+      // Transform-only movement on full-screen scene container (no giant opacity compositing)
       setStyleIfChanged(entry.sceneEl, 'zIndex', String(s.zIndex));
-      setStyleIfChanged(entry.sceneEl, 'opacity', s.opacity.toFixed(4));
       setStyleIfChanged(
         entry.sceneEl,
         'transform',
@@ -759,6 +776,10 @@ export function attachMobileLandingDeck({
         setStyleIfChanged(cn, 'opacity', copyOpacity);
       }
     }
+
+    if (!stageBusy && !inMorphPair) {
+      syncSettledSceneWebglClasses();
+    }
   }
 
   function measureAndSyncLayout({ snapProgress = false } = {}) {
@@ -780,7 +801,6 @@ export function attachMobileLandingDeck({
       shellEl.style.setProperty('--morph-stage-bottom', `${bottomReserve}px`);
     }
 
-    // All 5 sheets stay in static layout (never display:none), so heights read cleanly in one batch
     const heights = sceneEntries.map((entry) => {
       const h = Math.max(
         Number(entry.sheetEl?.scrollHeight || 0),
@@ -800,14 +820,11 @@ export function attachMobileLandingDeck({
 
     const scrollY = getWindowScrollY();
     targetProgress = clamp(scrollY / cachedLayout.maxScroll, 0, 1);
+    currentProgress = targetProgress;
     if (snapProgress) {
-      currentProgress = targetProgress;
       stopRaf();
-      applyMorphFrame(currentProgress);
-    } else {
-      applyMorphFrame(currentProgress);
-      startRafLoop();
     }
+    applyMorphFrame(currentProgress, { fromScroll: false });
   }
 
   function scheduleMeasure() {
@@ -847,7 +864,8 @@ export function attachMobileLandingDeck({
       buckets[targetBucket].push(child);
     }
 
-    stageEl = elFn('div', { className: 'landing-morph-stage' });
+    // detail-anim-stagger on stage lets one class toggle pause WebGL glass for all scenes while morphing
+    stageEl = elFn('div', { className: 'landing-morph-stage detail-anim-stagger' });
     trackEl = elFn('div', { className: 'landing-morph-track' }, stageEl);
 
     sceneEntries = MOBILE_LANDING_CHAPTERS.map((chapter, idx) => {
@@ -859,8 +877,6 @@ export function attachMobileLandingDeck({
         sheetEl.appendChild(nodes[j]);
       }
 
-      // detail-anim-stagger hooks into WebGL liquid-glass visibility/opacity tracking
-      // without being observed by scroll-reveal.js or triggering CSS transitions
       const sceneEl = elFn(
         'div',
         {
@@ -873,12 +889,6 @@ export function attachMobileLandingDeck({
 
       const visualNodes = collectTopLevelMatches(sheetEl, VISUAL_LAYER_SELECTOR);
       const copyNodes = collectTopLevelMatches(sheetEl, COPY_LAYER_SELECTOR);
-      for (let j = 0; j < visualNodes.length; j += 1) {
-        visualNodes[j].classList?.add('detail-anim-stagger');
-      }
-      for (let j = 0; j < copyNodes.length; j += 1) {
-        copyNodes[j].classList?.add('detail-anim-stagger');
-      }
 
       return {
         index: idx,
@@ -890,8 +900,8 @@ export function attachMobileLandingDeck({
         copyNodes,
         wasVisible: null,
         wasInteractive: null,
-        wasMorphing: null,
-        hadWillChange: false
+        wasPromoted: false,
+        webglPending: null
       };
     });
 
@@ -906,37 +916,19 @@ export function attachMobileLandingDeck({
     }
   }
 
-  function tickRaf(now) {
+  function flushScrollFrame() {
     rafId = 0;
     if (!checkLifecycle() || !isMorphEnabled() || !cachedLayout) return;
-
-    const dtMs = lastFrameAt ? now - lastFrameAt : 16.6667;
-    lastFrameAt = now;
-
-    const { value, settled } = stepLerpProgress(currentProgress, targetProgress, {
-      lambda: DEFAULT_DAMPING_LAMBDA,
-      dtMs,
-      maxDtMs: DEFAULT_MAX_DT_MS,
-      epsilon: DEFAULT_SETTLE_EPSILON
-    });
-    currentProgress = value;
-    applyMorphFrame(currentProgress);
-
-    if (!settled && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      rafId = window.requestAnimationFrame(tickRaf);
-    } else {
-      lastFrameAt = 0;
-    }
+    currentProgress = targetProgress;
+    applyMorphFrame(currentProgress, { fromScroll: true });
   }
 
-  function startRafLoop() {
+  function scheduleScrollFrame() {
     if (rafId || !isMorphEnabled() || !cachedLayout) return;
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      lastFrameAt = 0;
-      rafId = window.requestAnimationFrame(tickRaf);
+      rafId = window.requestAnimationFrame(flushScrollFrame);
     } else {
-      currentProgress = targetProgress;
-      applyMorphFrame(currentProgress);
+      flushScrollFrame();
     }
   }
 
@@ -983,7 +975,7 @@ export function attachMobileLandingDeck({
     }
     if (cachedLayout) {
       targetProgress = clamp(targetY / cachedLayout.maxScroll, 0, 1);
-      startRafLoop();
+      scheduleScrollFrame();
     }
   }
 
@@ -1022,12 +1014,12 @@ export function attachMobileLandingDeck({
     return goToChapter(idx);
   }
 
-  // Passive scroll listener: never preventDefault, drives continuous progress
+  // Passive scroll listener: direct 1:1 progress locked to native window.scrollY
   const onScroll = () => {
     if (!checkLifecycle() || !isMorphEnabled() || !cachedLayout) return;
     const scrollY = getWindowScrollY();
     targetProgress = clamp(scrollY / cachedLayout.maxScroll, 0, 1);
-    startRafLoop();
+    scheduleScrollFrame();
   };
 
   const onResize = () => {
