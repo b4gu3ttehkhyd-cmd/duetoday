@@ -15541,14 +15541,15 @@ html.swarm-scroll-locked #accessibility-modal-root {
   padding-right: calc(20px + var(--safe-right));
   overflow: hidden;
   transform-origin: 50% 42%;
-  will-change: transform, opacity, clip-path;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transition: none !important;
 }
 
-.landing-morph-scene.scroll-reveal.sr-pending {
-  display: none !important;
+.landing-morph-scene.sr-pending {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
   transform: none;
 }
 
@@ -15559,7 +15560,6 @@ html.swarm-scroll-locked #accessibility-modal-root {
   display: flex;
   flex-direction: column;
   gap: 48px;
-  will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -15569,7 +15569,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   border-top: 1px solid var(--border-subtle);
 }
 
-/* Ensure scroll-interpolated visual & copy layers never lag behind RAF lerp */
+/* Visual anchor & copy layers (will-change toggled dynamically by JS only while transitioning) */
 .landing-morph-sheet :is(
   .hero-preview-window,
   .feature-grid,
@@ -15582,17 +15582,16 @@ html.swarm-scroll-locked #accessibility-modal-root {
   .closing-cta-card
 ) {
   transform-origin: 50% 46%;
-  will-change: transform, opacity, clip-path;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 
 .landing-morph-sheet :is(
+  .info-callout,
   .hero-copy,
   .hero-trust-strip,
   .section-intro
 ) {
-  will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
