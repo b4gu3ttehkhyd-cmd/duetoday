@@ -55,17 +55,38 @@ const FILE_DOWNLOAD_PATH_PATTERNS = [
   /^\/files\/\d+\/download$/
 ];
 
+const CANVAS_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_CANVAS_REDIRECT_HOPS = 5;
+
 function isCanvasFileDownloadPath(pathname) {
   return FILE_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(String(pathname || '')));
 }
 
 function isAllowedCanvasFileCdnHost(rawHost, canvasHost) {
   const host = String(rawHost || '').trim().toLowerCase();
-  if (!host) return false;
+  if (!host || host.includes('..')) return false;
   if (host === String(canvasHost || '').trim().toLowerCase()) return true;
-  if (host.endsWith('.canvas-user-content.com')) return true;
-  if (/^instructure-uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
-  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.canvas-user-content\.com$/.test(host)) return true;
+  if (/^inst-fs[a-z0-9-]*\.inscloudgate\.net$/.test(host)) return true;
+  if (/^instructure-uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:\.dualstack)?(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  return false;
+}
+
+function redirectLeaksCanvasToken(searchParams, authHeader) {
+  if (!searchParams) return false;
+  const rawToken = String(authHeader || '').replace(/^bearer\s+/i, '').trim();
+  for (const [key, value] of searchParams.entries()) {
+    const lowerKey = String(key || '').trim().toLowerCase();
+    if (lowerKey === 'access_token' || lowerKey === 'authorization') {
+      return true;
+    }
+    if (rawToken && value) {
+      if (value === rawToken || (rawToken.length >= 12 && value.includes(rawToken))) {
+        return true;
+      }
+    }
+  }
   return false;
 }
 
@@ -178,6 +199,7 @@ function corsHeadersFor(origin, env) {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Canvas-Host, X-Firebase-Auth, Accept',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Disposition',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth'
   };
@@ -939,75 +961,103 @@ export default {
 
     try {
       // Use manual redirect handling so an upstream redirect can never leak Authorization to another domain.
-      const primaryTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
-      let upstream;
-      try {
-        upstream = await fetch(targetUrl, {
-          method: 'GET',
-          headers: forwardHeaders,
-          redirect: 'manual',
-          signal: primaryTimeout.signal,
-          cf: {
-            cacheTtl: -1,
-            cacheEverything: false
-          }
-        });
-      } finally {
-        primaryTimeout.cleanup();
-      }
+      let currentUrl = targetUrl;
+      let hasLeftCanvasHost = false;
+      let canSendAuth = forwardHeaders.has('Authorization');
+      let upstream = null;
+      let hops = 0;
 
-      if (upstream.status >= 300 && upstream.status < 400) {
-        const location = upstream.headers.get('Location') || '';
+      while (true) {
+        const reqHeaders = new Headers();
+        reqHeaders.set('Accept', forwardHeaders.get('Accept') || (isFileDownload ? '*/*' : 'application/json'));
+        reqHeaders.set('Cache-Control', 'no-cache, no-store');
+        reqHeaders.set('User-Agent', forwardHeaders.get('User-Agent') || 'DueToday-Planner/1.0');
+        // Security invariant: NEVER forward Canvas Authorization after leaving canvasHost or after receiving a file verifier/CDN hop.
+        if (canSendAuth && !hasLeftCanvasHost && forwardHeaders.has('Authorization')) {
+          reqHeaders.set('Authorization', forwardHeaders.get('Authorization'));
+        }
+
+        const hopTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
         try {
-          const redirected = new URL(location, targetUrl);
-          const redirectHost = redirected.hostname.toLowerCase();
-          const sameHostAllowed =
-            redirected.protocol === 'https:' &&
-            redirectHost === canvasHost &&
-            ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
-            !hasDisallowedQueryToken(redirected.searchParams);
-          const signedFileCdnAllowed =
-            isFileDownload &&
-            redirected.protocol === 'https:' &&
-            isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
-            !hasDisallowedQueryToken(redirected.searchParams);
+          upstream = await fetch(currentUrl, {
+            method: 'GET',
+            headers: reqHeaders,
+            redirect: 'manual',
+            signal: hopTimeout.signal,
+            cf: {
+              cacheTtl: -1,
+              cacheEverything: false
+            }
+          });
+        } finally {
+          hopTimeout.cleanup();
+        }
 
-          if (sameHostAllowed || signedFileCdnAllowed) {
-            const redirectHeaders = new Headers();
-            redirectHeaders.set('Accept', forwardHeaders.get('Accept') || '*/*');
-            redirectHeaders.set('Cache-Control', 'no-cache, no-store');
-            redirectHeaders.set('User-Agent', forwardHeaders.get('User-Agent') || 'DueToday-Planner/1.0');
-            // Security invariant: NEVER forward Canvas Authorization on file download redirects or cross-host redirects.
-            if (!isFileDownload && redirectHost === canvasHost && forwardHeaders.has('Authorization')) {
-              redirectHeaders.set('Authorization', forwardHeaders.get('Authorization'));
-            }
-            const redirectTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
-            try {
-              upstream = await fetch(redirected.toString(), {
-                method: 'GET',
-                headers: redirectHeaders,
-                redirect: 'manual',
-                signal: redirectTimeout.signal,
-                cf: {
-                  cacheTtl: -1,
-                  cacheEverything: false
-                }
-              });
-            } finally {
-              redirectTimeout.cleanup();
-            }
-          } else {
-            return jsonResponse({ error: 'Blocked cross-domain Canvas redirect.' }, 502, cors);
-          }
+        if (!CANVAS_REDIRECT_STATUSES.has(upstream.status)) {
+          break;
+        }
+
+        if (hops >= MAX_CANVAS_REDIRECT_HOPS) {
+          upstream.body?.cancel?.().catch(() => {});
+          return jsonResponse({ error: 'Too many Canvas redirects while downloading file.' }, 502, cors);
+        }
+
+        const location = upstream.headers.get('Location') || '';
+        upstream.body?.cancel?.().catch(() => {});
+        if (!location.trim()) {
+          return jsonResponse({ error: 'Invalid Canvas redirect response.' }, 502, cors);
+        }
+
+        let redirected;
+        try {
+          redirected = new URL(location, currentUrl);
         } catch {
           return jsonResponse({ error: 'Invalid Canvas redirect response.' }, 502, cors);
         }
+
+        const redirectHost = redirected.hostname.toLowerCase();
+        if (redirected.protocol !== 'https:') {
+          return jsonResponse({ error: 'Blocked insecure Canvas redirect.' }, 502, cors);
+        }
+
+        if (redirectHost === canvasHost && /^\/login\b/i.test(redirected.pathname)) {
+          return jsonResponse(
+            { error: 'Canvas could not authorize this file download. Check your access token or open the file in Canvas.' },
+            401,
+            cors
+          );
+        }
+
+        const sameHostAllowed =
+          redirectHost === canvasHost &&
+          ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
+          !hasDisallowedQueryToken(redirected.searchParams);
+        const signedFileCdnAllowed =
+          isFileDownload &&
+          redirectHost !== canvasHost &&
+          isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
+          !redirectLeaksCanvasToken(redirected.searchParams, auth);
+
+        if (!sameHostAllowed && !signedFileCdnAllowed) {
+          return jsonResponse({ error: 'Blocked cross-domain Canvas redirect.' }, 502, cors);
+        }
+
+        if (redirectHost !== canvasHost) {
+          hasLeftCanvasHost = true;
+          canSendAuth = false;
+        } else if (isFileDownload && redirected.searchParams.has('verifier')) {
+          canSendAuth = false;
+        }
+
+        currentUrl = redirected.toString();
+        hops += 1;
       }
 
       const responseHeaders = new Headers(cors);
       responseHeaders.set('Content-Type', upstream.headers.get('Content-Type') || (isFileDownload ? 'application/octet-stream' : 'application/json'));
       const contentLen = upstream.headers.get('Content-Length');
-      if (isFileDownload && contentLen) {
+      const contentEncoding = upstream.headers.get('Content-Encoding');
+      if (isFileDownload && contentLen && !contentEncoding) {
         responseHeaders.set('Content-Length', contentLen);
       }
       const contentDisp = upstream.headers.get('Content-Disposition');
