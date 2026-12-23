@@ -1,12 +1,17 @@
 /**
- * Unified Scroll-Driven Landing Chapter Deck Controller
+ * Continuous Scroll-Progress Morph Engine for the DueToday Landing Page
  *
- * Powers the 5-chapter DueToday landing experience on both phone (<= 719px)
- * and desktop (>= 720px) when viewing Home, disabling automatically on
- * dedicated subpages. Primary navigation is 100% scroll-driven (vertical
- * edge-scroll via mouse wheel / trackpad and vertical edge-swipe on touch)
- * with subtle inline scroll cues, minimal floating progress pills, keyboard
- * navigation, and automatic detached-DOM self-teardown.
+ * Wraps the 5 existing landing sections (Overview, Features, Setup, Get App, FAQ)
+ * inside a tall continuous scroll track with a sticky viewport stage. Normal
+ * native scrolling (trackpad, mouse wheel, touch, keyboard, scrollbar drag)
+ * drives normalized progress [0..1] smoothed via requestAnimationFrame lerp,
+ * continuously morphing visuals (transform, opacity, clip-path) and staggered
+ * copy between adjacent sections with full reversibility.
+ *
+ * - Never calls preventDefault on wheel or touch scrolling.
+ * - No chapter-flip thresholds, no cooldowns, no snapping, no click-to-next-page.
+ * - Falls back to a clean non-animated stacked layout under prefers-reduced-motion.
+ * - Automatically disables on dedicated subpages and self-tears down if detached.
  */
 
 export const MOBILE_DECK_BREAKPOINT_PX = 719;
@@ -39,22 +44,36 @@ export const MOBILE_LANDING_CHAPTERS = Object.freeze([
   })
 ]);
 
-export const DEFAULT_SWIPE_MIN_DX = 52;
-export const DEFAULT_SWIPE_DIRECTION_RATIO = 1.5;
+export const DEFAULT_LERP_FACTOR = 0.12;
+export const DEFAULT_SETTLE_EPSILON = 0.0002;
+export const DEFAULT_MORPH_MIN_SPAN_PX = 440;
+export const DEFAULT_MORPH_MAX_SPAN_PX = 720;
 
-export const DEFAULT_CHAPTER_COOLDOWN_MS = 650;
-export const DEFAULT_WHEEL_EDGE_THRESHOLD_PX = 90;
-export const DEFAULT_WHEEL_EDGE_TOLERANCE_PX = 8;
-export const DEFAULT_TOUCH_MIN_DY = 32;
-export const DEFAULT_TOUCH_DIRECTION_RATIO = 1.25;
-export const DEFAULT_TOUCH_EDGE_TOLERANCE_PX = 6;
+const VISUAL_LAYER_SELECTOR = [
+  '.hero-preview-window',
+  '.feature-grid',
+  '.motion-showcase-stage',
+  '.workflow-grid',
+  '.canvas-walkthrough-grid',
+  '.platform-grid',
+  '.changelog-grid',
+  '.faq-list',
+  '.closing-cta-card'
+].join(', ');
 
-const DEFAULT_TOUCH_COOLDOWN_MS = 600;
-const DEFAULT_WHEEL_TAIL_PAUSE_MS = 130;
-const DEFAULT_WHEEL_MAX_TAIL_MS = 2800;
-const LINE_DELTA_PX = 32;
-const PAGE_DELTA_PX = 320;
-const CHAPTER_ANIM_CLEANUP_MS = 640;
+const COPY_LAYER_SELECTOR = [
+  '.hero-copy',
+  '.hero-trust-strip',
+  '.section-intro'
+].join(', ');
+
+export function clamp(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return min;
+  if (n < min) return min;
+  if (n > max) return max;
+  return n;
+}
 
 export function clampChapterIndex(index, count = MOBILE_LANDING_CHAPTERS.length) {
   const max = Math.max(0, Number(count) - 1);
@@ -82,265 +101,262 @@ export function resolveMobileChapterIndex(target) {
   return -1;
 }
 
+export function smoothstep(t) {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+export function smoothstepRange(t, edge0, edge1) {
+  if (edge1 <= edge0) return t >= edge1 ? 1 : 0;
+  return smoothstep((t - edge0) / (edge1 - edge0));
+}
+
 /**
- * Determine whether a touch drag (dx, dy) is an intentional horizontal chapter swipe.
- * Kept exported for backward compatibility. Returns 'next', 'prev', or null.
+ * Step a smoothed scroll-progress value toward its target via exponential lerp.
+ * Frame-rate independent when `dtMs` is supplied (matches `factor = 0.12` at 60fps).
  */
-export function evaluateSwipeGesture(
-  dx,
-  dy,
+export function stepLerpProgress(
+  current,
+  target,
   {
-    minDx = DEFAULT_SWIPE_MIN_DX,
-    directionRatio = DEFAULT_SWIPE_DIRECTION_RATIO
+    factor = DEFAULT_LERP_FACTOR,
+    dtMs = 16.6667,
+    epsilon = DEFAULT_SETTLE_EPSILON
   } = {}
 ) {
-  const absX = Math.abs(Number(dx) || 0);
-  const absY = Math.abs(Number(dy) || 0);
-  if (absX < minDx) return null;
-  if (absX < absY * directionRatio) return null;
-  return dx < 0 ? 'next' : 'prev';
-}
-
-function scaleWheelAxisDelta(raw, deltaMode) {
-  const val = Number(raw) || 0;
-  if (!Number.isFinite(val) || val === 0) return 0;
-  if (deltaMode === 1) return val * LINE_DELTA_PX;
-  if (deltaMode === 2) return val * PAGE_DELTA_PX;
-  return val;
+  const cur = clamp(current, 0, 1);
+  const tgt = clamp(target, 0, 1);
+  const diff = tgt - cur;
+  if (Math.abs(diff) <= epsilon) {
+    return { value: tgt, settled: true };
+  }
+  const safeFactor = clamp(factor, 0.01, 1);
+  const frames = clamp((Number(dtMs) || 16.6667) / 16.6667, 0.25, 4);
+  const alpha = 1 - Math.pow(1 - safeFactor, frames);
+  const next = cur + diff * alpha;
+  if (Math.abs(tgt - next) <= epsilon) {
+    return { value: tgt, settled: true };
+  }
+  return { value: clamp(next, 0, 1), settled: false };
 }
 
 /**
- * Pure evaluator for wheel / trackpad chapter edge-scroll transitions.
- *
- * - Allows free vertical scrolling inside tall chapters until the boundary is reached.
- * - Accumulates deliberate edge scroll (`|edgeAccum| >= thresholdPx`) to step to the
- *   next/previous chapter with a 650ms cooldown.
- * - Tracks an optional `tailLatch` so macOS/Windows Precision trackpad inertia tails
- *   lasting 1.5–2.5s after a flick are absorbed cleanly without double-skipping or
- *   scrolling the newly entered chapter before the user intends to scroll.
+ * Compute cached scroll-track timeline segments from measured viewport and
+ * section content heights. Zero DOM access; safe to call in unit tests and on resize.
  */
-export function evaluateWheelChapterStep({
-  deltaY = 0,
-  deltaX = 0,
-  deltaMode = 0,
-  scrollY = 0,
-  maxScrollY = 0,
-  now = 0,
-  lastFlipAt = -Infinity,
-  edgeAccum = 0,
-  lastWheelAt = null,
-  tailLatch = null,
-  edgeTolerancePx = DEFAULT_WHEEL_EDGE_TOLERANCE_PX,
-  thresholdPx = DEFAULT_WHEEL_EDGE_THRESHOLD_PX,
-  cooldownMs = DEFAULT_CHAPTER_COOLDOWN_MS,
-  idleResetMs = 320,
-  tailPauseMs = DEFAULT_WHEEL_TAIL_PAUSE_MS,
-  canGoNext = true,
-  canGoPrev = true
+export function buildScrollMorphLayout({
+  viewportHeight = 800,
+  topOffset = 76,
+  bottomReserve = 96,
+  sectionHeights = [],
+  morphSpanPx = null
 } = {}) {
-  const dy = scaleWheelAxisDelta(deltaY, deltaMode);
-  const dx = scaleWheelAxisDelta(deltaX, deltaMode);
-  const absY = Math.abs(dy);
-  const absX = Math.abs(dx);
+  const safeViewportH = Math.max(360, Number(viewportHeight) || 800);
+  const safeTop = Math.max(0, Number(topOffset) || 0);
+  const safeBottom = Math.max(0, Number(bottomReserve) || 0);
+  const usableHeight = Math.max(240, safeViewportH - safeTop - safeBottom);
+  const count = Math.max(1, sectionHeights.length || MOBILE_LANDING_CHAPTERS.length);
+  const morphSpan = Math.round(
+    morphSpanPx !== null && Number.isFinite(Number(morphSpanPx))
+      ? Math.max(120, Number(morphSpanPx))
+      : clamp(safeViewportH * 0.8, DEFAULT_MORPH_MIN_SPAN_PX, DEFAULT_MORPH_MAX_SPAN_PX)
+  );
+  const shortHoldSpan = Math.round(clamp(safeViewportH * 0.1, 48, 96));
 
-  const elapsedSinceFlip = now - lastFlipAt;
-  const inCooldown =
-    Number.isFinite(elapsedSinceFlip) &&
-    elapsedSinceFlip >= 0 &&
-    elapsedSinceFlip < cooldownMs;
+  const segments = [];
+  let cursorY = 0;
 
-  if (absY === 0) {
-    return {
-      action: null,
-      edgeAccum: Number(edgeAccum) || 0,
-      inCooldown,
-      absorbedTail: false,
-      tailLatch: tailLatch || null
-    };
+  for (let i = 0; i < count; i += 1) {
+    const rawH = Math.max(0, Number(sectionHeights[i]) || usableHeight);
+    const panSpan = Math.max(0, Math.ceil(rawH - usableHeight));
+    const scrollSpan = panSpan > 0 ? panSpan : shortHoldSpan;
+    const panStartY = cursorY;
+    const panEndY = panStartY + scrollSpan;
+    const hasNext = i < count - 1;
+    const morphStartY = panEndY;
+    const morphEndY = hasNext ? morphStartY + morphSpan : panEndY;
+
+    segments.push({
+      index: i,
+      id: MOBILE_LANDING_CHAPTERS[i]?.id || `section-${i}`,
+      contentHeight: rawH,
+      panSpan,
+      scrollSpan,
+      panStartY,
+      panEndY,
+      morphStartY,
+      morphEndY,
+      morphSpan: hasNext ? morphSpan : 0
+    });
+
+    cursorY = morphEndY;
   }
 
-  if (absX > absY * 1.15) {
-    return {
-      action: null,
-      edgeAccum: 0,
-      inCooldown,
-      absorbedTail: false,
-      tailLatch: tailLatch || null
-    };
-  }
-
-  const dir = dy > 0 ? 1 : -1;
-  let activeTailLatch = tailLatch && typeof tailLatch === 'object' ? tailLatch : null;
-
-  if (activeTailLatch) {
-    const sameDir = dir === activeTailLatch.dir;
-    const gap = now - (Number(activeTailLatch.lastAt) || 0);
-    const pauseBroken = !Number.isFinite(gap) || gap < 0 || gap >= tailPauseMs;
-    const maxTailExceeded =
-      !inCooldown &&
-      Number.isFinite(elapsedSinceFlip) &&
-      elapsedSinceFlip >= DEFAULT_WHEEL_MAX_TAIL_MS;
-    const refAbs = Math.max(0.5, Number(activeTailLatch.refAbs) || 1);
-    const accelBroken =
-      !inCooldown && (absY > refAbs * 1.85 + 10 || absY >= thresholdPx);
-
-    if (sameDir && !pauseBroken && !maxTailExceeded && !accelBroken) {
-      const nextRefAbs =
-        inCooldown && elapsedSinceFlip < 120
-          ? Math.max(refAbs, absY)
-          : absY < refAbs
-            ? Math.max(absY, refAbs * 0.85)
-            : refAbs;
-      return {
-        action: null,
-        edgeAccum: 0,
-        inCooldown,
-        absorbedTail: true,
-        tailLatch: {
-          dir: activeTailLatch.dir,
-          lastAt: now,
-          refAbs: nextRefAbs
-        }
-      };
-    }
-
-    activeTailLatch = null;
-  }
-
-  const safeMax = Math.max(0, Number(maxScrollY) || 0);
-  const safeScroll = Math.max(0, Number(scrollY) || 0);
-  const atBottom = safeMax <= edgeTolerancePx || safeScroll >= safeMax - edgeTolerancePx;
-  const atTop = safeMax <= edgeTolerancePx || safeScroll <= edgeTolerancePx;
-  const atEdge = dir > 0 ? atBottom : atTop;
-
-  if (inCooldown) {
-    return {
-      action: null,
-      edgeAccum: 0,
-      inCooldown: true,
-      absorbedTail: true,
-      tailLatch: activeTailLatch
-    };
-  }
-
-  if (!atEdge) {
-    return {
-      action: null,
-      edgeAccum: 0,
-      inCooldown: false,
-      absorbedTail: false,
-      tailLatch: null
-    };
-  }
-
-  if ((dir > 0 && !canGoNext) || (dir < 0 && !canGoPrev)) {
-    return {
-      action: null,
-      edgeAccum: 0,
-      inCooldown: false,
-      absorbedTail: false,
-      tailLatch: null
-    };
-  }
-
-  const prevAccum = Number(edgeAccum) || 0;
-  const idleGap =
-    lastWheelAt !== null && Number.isFinite(now - lastWheelAt)
-      ? now - lastWheelAt
-      : 0;
-  const reversed = (prevAccum > 0 && dir < 0) || (prevAccum < 0 && dir > 0);
-  const baseAccum = idleGap > idleResetMs || idleGap < 0 || reversed ? 0 : prevAccum;
-  const nextAccum = baseAccum + dy;
-
-  if (Math.abs(nextAccum) >= thresholdPx) {
-    return {
-      action: dir > 0 ? 'next' : 'prev',
-      edgeAccum: 0,
-      inCooldown: true,
-      absorbedTail: false,
-      tailLatch: {
-        dir,
-        lastAt: now,
-        refAbs: Math.max(absY, 1)
-      }
-    };
-  }
+  const maxScroll = Math.max(1, segments[segments.length - 1].panEndY);
+  const trackHeight = Math.ceil(maxScroll + safeViewportH);
 
   return {
-    action: null,
-    edgeAccum: nextAccum,
-    inCooldown: false,
-    absorbedTail: false,
-    tailLatch: null
+    viewportHeight: safeViewportH,
+    topOffset: safeTop,
+    bottomReserve: safeBottom,
+    usableHeight,
+    morphSpan,
+    maxScroll,
+    trackHeight,
+    segments
   };
 }
 
 /**
- * Pure evaluator for touch vertical edge-scroll chapter transitions.
- *
- * Inside tall chapters, normal vertical scrolling runs untouched until both
- * touch start and touch end rest at the chapter boundary (within 6px), or on
- * single-screen chapters (`maxScrollY <= edgeTolerancePx`). Enforces a 600ms
- * cooldown so a single swipe/inertia never double-skips.
+ * Pure evaluator mapping a normalized scroll progress `progress ∈ [0, 1]`
+ * (and cached layout) to exact GPU-composited visual & text morph states
+ * for all 5 sections. Every intermediate state is continuous and reversible.
  */
-export function evaluateTouchChapterStep({
-  dx = 0,
-  dy = 0,
-  startScrollY = 0,
-  endScrollY = startScrollY,
-  maxScrollY = 0,
-  now = 0,
-  lastFlipAt = -Infinity,
-  minDy = DEFAULT_TOUCH_MIN_DY,
-  directionRatio = DEFAULT_TOUCH_DIRECTION_RATIO,
-  edgeTolerancePx = DEFAULT_TOUCH_EDGE_TOLERANCE_PX,
-  cooldownMs = DEFAULT_TOUCH_COOLDOWN_MS,
-  canGoNext = true,
-  canGoPrev = true
-} = {}) {
-  const elapsed = now - lastFlipAt;
-  if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < cooldownMs) {
-    return null;
+export function evaluateScrollMorphState(progress, layout) {
+  const safeProgress = clamp(progress, 0, 1);
+  const segments = layout?.segments || [];
+  const count = segments.length;
+  if (count === 0) {
+    return {
+      progress: safeProgress,
+      virtualScrollY: 0,
+      activeIndex: 0,
+      morphPair: null,
+      scenes: []
+    };
   }
 
-  const numDx = Number(dx) || 0;
-  const numDy = Number(dy) || 0;
-  const absX = Math.abs(numDx);
-  const absY = Math.abs(numDy);
+  const maxScroll = Math.max(1, Number(layout.maxScroll) || 1);
+  const virtualScrollY = safeProgress * maxScroll;
 
-  if (absY < minDy) return null;
-  if (absY < absX * directionRatio) return null;
+  const scenes = segments.map((seg) => ({
+    index: seg.index,
+    id: seg.id,
+    visible: false,
+    interactive: false,
+    zIndex: 0,
+    opacity: 0,
+    sceneY: 0,
+    sceneScale: 1,
+    sceneClipTop: 0,
+    sceneClipBottom: 0,
+    sceneClipRadius: 0,
+    panY: 0,
+    visualOpacity: 0,
+    visualY: 0,
+    visualScale: 1,
+    visualClipTop: 0,
+    visualClipSide: 0,
+    visualClipBottom: 0,
+    visualClipRadius: 0,
+    copyOpacity: 0,
+    copyY: 0
+  }));
 
-  const safeMax = Math.max(0, Number(maxScrollY) || 0);
-  const safeStart = Math.max(0, Number(startScrollY) || 0);
-  const safeEnd = Math.max(0, Number(endScrollY) || 0);
-  const isShortChapter = safeMax <= edgeTolerancePx;
+  let activeIndex = 0;
+  let morphPair = null;
 
-  // Swiping up (dy < 0) pulls downward past the bottom edge -> next chapter
-  if (numDy <= -minDy) {
-    if (!canGoNext) return null;
+  for (let i = 0; i < count; i += 1) {
+    const seg = segments[i];
+    const isLast = i === count - 1;
+
+    // Case 1: Inside chapter i's pan / reading range
     if (
-      isShortChapter ||
-      (safeStart >= safeMax - edgeTolerancePx && safeEnd >= safeMax - edgeTolerancePx)
+      (i === 0 && virtualScrollY <= seg.panEndY) ||
+      (virtualScrollY >= seg.panStartY && (virtualScrollY <= seg.panEndY || isLast))
     ) {
-      return 'next';
+      const span = Math.max(1, seg.panEndY - seg.panStartY);
+      const localP = clamp((virtualScrollY - seg.panStartY) / span, 0, 1);
+      const panY = seg.panSpan > 0 ? localP * seg.panSpan : 0;
+
+      const s = scenes[i];
+      s.visible = true;
+      s.interactive = true;
+      s.zIndex = 2;
+      s.opacity = 1;
+      s.sceneY = 0;
+      s.sceneScale = 1;
+      s.panY = panY;
+      s.visualOpacity = 1;
+      s.visualY = 0;
+      s.visualScale = 1;
+      s.copyOpacity = 1;
+      s.copyY = 0;
+
+      activeIndex = i;
+      break;
     }
-    return null;
+
+    // Case 2: Inside continuous morph transition band between chapter i and chapter i + 1
+    if (!isLast && virtualScrollY > seg.morphStartY && virtualScrollY < seg.morphEndY) {
+      const rawT = clamp((virtualScrollY - seg.morphStartY) / Math.max(1, seg.morphSpan), 0, 1);
+      const eased = smoothstep(rawT);
+
+      // Outgoing chapter i: visual scales/lifts/clips/fades away; text leads slightly
+      const outSceneOpacity = 1 - smoothstepRange(rawT, 0.14, 0.94);
+      const outVisualMorph = smoothstepRange(rawT, 0.04, 0.94);
+      const outCopyMorph = smoothstepRange(rawT, 0.0, 0.62);
+
+      const outS = scenes[i];
+      outS.visible = outSceneOpacity > 0.002;
+      outS.interactive = rawT < 0.5;
+      outS.zIndex = rawT < 0.5 ? 2 : 1;
+      outS.opacity = outSceneOpacity;
+      outS.sceneY = -eased * 40;
+      outS.sceneScale = 1 - eased * 0.055;
+      outS.sceneClipTop = 0;
+      outS.sceneClipBottom = eased * 14;
+      outS.sceneClipRadius = eased * 20;
+      outS.panY = seg.panSpan;
+      outS.visualOpacity = 1 - smoothstepRange(rawT, 0.18, 0.96);
+      outS.visualY = -outVisualMorph * 56;
+      outS.visualScale = 1 - outVisualMorph * 0.12;
+      outS.visualClipTop = 0;
+      outS.visualClipSide = outVisualMorph * 4.5;
+      outS.visualClipBottom = outVisualMorph * 100;
+      outS.visualClipRadius = outVisualMorph * 26;
+      outS.copyOpacity = 1 - outCopyMorph;
+      outS.copyY = -outCopyMorph * 44;
+
+      // Incoming chapter i + 1: visual scales/glides/unclips/fades in; text follows slightly staggered
+      const inSceneOpacity = smoothstepRange(rawT, 0.06, 0.86);
+      const inVisualMorph = smoothstepRange(rawT, 0.06, 0.96);
+      const inCopyMorph = smoothstepRange(rawT, 0.26, 1.0);
+
+      const inS = scenes[i + 1];
+      inS.visible = inSceneOpacity > 0.002;
+      inS.interactive = rawT >= 0.5;
+      inS.zIndex = rawT >= 0.5 ? 2 : 1;
+      inS.opacity = inSceneOpacity;
+      inS.sceneY = (1 - eased) * 44;
+      inS.sceneScale = 0.945 + eased * 0.055;
+      inS.sceneClipTop = (1 - eased) * 16;
+      inS.sceneClipBottom = 0;
+      inS.sceneClipRadius = (1 - eased) * 20;
+      inS.panY = 0;
+      inS.visualOpacity = smoothstepRange(rawT, 0.04, 0.84);
+      inS.visualY = (1 - inVisualMorph) * 60;
+      inS.visualScale = 0.88 + inVisualMorph * 0.12;
+      inS.visualClipTop = (1 - inVisualMorph) * 100;
+      inS.visualClipSide = (1 - inVisualMorph) * 4.5;
+      inS.visualClipBottom = 0;
+      inS.visualClipRadius = (1 - inVisualMorph) * 26;
+      inS.copyOpacity = inCopyMorph;
+      inS.copyY = (1 - inCopyMorph) * 38;
+
+      activeIndex = rawT >= 0.5 ? i + 1 : i;
+      morphPair = { from: i, to: i + 1, progress: rawT };
+      break;
+    }
   }
 
-  // Swiping down (dy > 0) pulls upward past the top edge -> previous chapter
-  if (numDy >= minDy) {
-    if (!canGoPrev) return null;
-    if (
-      isShortChapter ||
-      (safeStart <= edgeTolerancePx && safeEnd <= edgeTolerancePx)
-    ) {
-      return 'prev';
-    }
-    return null;
-  }
-
-  return null;
+  return {
+    progress: safeProgress,
+    virtualScrollY,
+    activeIndex,
+    morphPair,
+    scenes
+  };
 }
 
 function isReducedMotionPreferred() {
@@ -366,26 +382,23 @@ function isPhoneViewport() {
   return Number(window.innerWidth || 1024) <= MOBILE_DECK_BREAKPOINT_PX;
 }
 
-function getScrollMetrics() {
-  if (typeof window === 'undefined') {
-    return { scrollY: 0, maxScrollY: 0 };
-  }
+function getWindowScrollY() {
+  if (typeof window === 'undefined') return 0;
   const docEl = typeof document !== 'undefined' ? document.documentElement : null;
   const body = typeof document !== 'undefined' ? document.body : null;
-  const rawY =
+  const raw =
     typeof window.scrollY === 'number'
       ? window.scrollY
       : typeof window.pageYOffset === 'number'
         ? window.pageYOffset
         : Number(docEl?.scrollTop || body?.scrollTop || 0);
-  const scrollY = Math.max(0, Number.isFinite(rawY) ? rawY : 0);
-  const viewportH = Number(window.innerHeight || docEl?.clientHeight || 0);
-  const scrollH = Math.max(
-    Number(docEl?.scrollHeight || 0),
-    Number(body?.scrollHeight || 0)
-  );
-  const maxScrollY = Math.max(0, scrollH - viewportH);
-  return { scrollY, maxScrollY };
+  return Math.max(0, Number.isFinite(raw) ? raw : 0);
+}
+
+function getViewportHeight() {
+  if (typeof window === 'undefined') return 800;
+  const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+  return Math.max(360, Number(window.innerHeight || docEl?.clientHeight || 800));
 }
 
 function clearPendingScrollRevealIn(node) {
@@ -399,82 +412,58 @@ function clearPendingScrollRevealIn(node) {
   }
 }
 
-function isEditableTarget(target) {
-  if (!target) return false;
-  if (target.isContentEditable) return true;
-  if (typeof target.closest === 'function') {
-    if (
-      target.closest(
-        'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"]'
-      )
-    ) {
-      return true;
-    }
-  }
-  const tag = String(target.tagName || '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
-function shouldIgnoreSwipeTarget(target) {
-  if (!target || typeof target.closest !== 'function') return false;
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], .segmented, .admin-seg-tabs, .chip-scroll, .theme-preset-strip, .lg-dock, [data-no-chapter-swipe]'
-    )
-  );
-}
-
-function shouldIgnoreWheelTarget(target) {
-  if (!target || typeof target.closest !== 'function') return false;
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], .segmented, .admin-seg-tabs, .chip-scroll, .theme-preset-strip, .lg-dock, [data-no-chapter-wheel]'
-    )
-  );
-}
-
-function canInnerContainerScroll(target, deltaY, stopEl) {
-  if (
-    !target ||
-    !deltaY ||
-    typeof window === 'undefined' ||
-    typeof window.getComputedStyle !== 'function'
-  ) {
-    return false;
-  }
-  const docBody = typeof document !== 'undefined' ? document.body : null;
-  const docEl = typeof document !== 'undefined' ? document.documentElement : null;
-  let cur = target;
-  while (cur && cur !== stopEl && cur !== docBody && cur !== docEl) {
-    if (cur.nodeType === 1) {
-      const style = window.getComputedStyle(cur);
-      const overflowY = style?.overflowY || '';
-      if (
-        (overflowY === 'auto' || overflowY === 'scroll') &&
-        cur.scrollHeight > cur.clientHeight + 2
-      ) {
-        if (deltaY > 0 && cur.scrollTop + cur.clientHeight < cur.scrollHeight - 2) {
-          return true;
-        }
-        if (deltaY < 0 && cur.scrollTop > 2) {
-          return true;
-        }
+function collectTopLevelMatches(root, selector) {
+  if (!root || typeof root.querySelectorAll !== 'function') return [];
+  const all = Array.from(root.querySelectorAll(selector));
+  if (all.length <= 1) return all;
+  return all.filter((el) => {
+    for (let i = 0; i < all.length; i += 1) {
+      const other = all[i];
+      if (other !== el && typeof other.contains === 'function' && other.contains(el)) {
+        return false;
       }
     }
-    cur = cur.parentElement;
+    return true;
+  });
+}
+
+function formatInsetClip(top, side, bottom, radius) {
+  if (top <= 0.05 && side <= 0.05 && bottom <= 0.05 && radius <= 0.05) {
+    return 'none';
   }
-  return false;
+  const t = top.toFixed(2);
+  const s = side.toFixed(2);
+  const b = bottom.toFixed(2);
+  const r = radius.toFixed(1);
+  return `inset(${t}% ${s}% ${b}% ${s}% round ${r}px)`;
+}
+
+function setStyleIfChanged(el, prop, value) {
+  if (!el || !el.style) return;
+  if (el.style[prop] !== value) {
+    el.style[prop] = value;
+  }
+}
+
+function clearMorphInlineStyles(el) {
+  if (!el || !el.style) return;
+  el.style.transform = '';
+  el.style.opacity = '';
+  el.style.clipPath = '';
+  el.style.visibility = '';
+  el.style.display = '';
+  el.style.pointerEvents = '';
+  el.style.zIndex = '';
 }
 
 /**
- * Attach the unified scroll-driven chapter deck controller to the landing page DOM.
+ * Attach the continuous scroll-progress morph controller to the landing page DOM.
  */
 export function attachMobileLandingDeck({
   shellEl,
   mainEl,
   topbarEl = null,
   elFn,
-  iconFn,
   initialChapter = 0,
   isSubpage = false,
   onScrollTop = null
@@ -482,16 +471,24 @@ export function attachMobileLandingDeck({
   let activeIndex = clampChapterIndex(initialChapter);
   let subpageActive = Boolean(isSubpage);
   let mobileActive = isPhoneViewport();
-  let animCleanupTimer = null;
+  let reducedMotion = isReducedMotionPreferred();
+  let hasBeenConnected = Boolean(shellEl && shellEl.isConnected === true);
   let destroyed = false;
 
-  // Scroll & touch transition state
-  let wheelEdgeAccum = 0;
-  let wheelLastAt = null;
-  let wheelTailLatch = null;
-  let lastWheelFlipAt = -Infinity;
-  let lastTouchFlipAt = -Infinity;
+  // Scroll-morph DOM & cached layout state
+  let trackEl = null;
+  let stageEl = null;
+  let sceneEntries = [];
+  let cachedLayout = null;
+  let targetProgress = 0;
+  let currentProgress = 0;
+  let rafId = 0;
+  let lastFrameAt = 0;
+  let measureRafId = 0;
+  let resizeObserver = null;
+  let lastRenderedActiveIndex = -1;
 
+  // Minimal floating progress indicator (no Prev/Next buttons, no click-to-next cue)
   const labelEl = elFn(
     'span',
     { className: 'mobile-chapter-title' },
@@ -511,7 +508,7 @@ export function attachMobileLandingDeck({
         role: 'tab',
         className: `mobile-chapter-dot${idx === activeIndex ? ' is-active' : ''}`,
         dataset: { chapterId: chapter.id },
-        'aria-label': `Go to ${chapter.label} (${idx + 1} of ${MOBILE_LANDING_CHAPTERS.length})`,
+        'aria-label': `Scroll to ${chapter.label} (${idx + 1} of ${MOBILE_LANDING_CHAPTERS.length})`,
         'aria-selected': idx === activeIndex ? 'true' : 'false',
         'aria-current': idx === activeIndex ? 'step' : 'false',
         onClick: () => goToChapter(idx)
@@ -521,10 +518,14 @@ export function attachMobileLandingDeck({
     )
   );
 
-  const dockHintEl = elFn(
+  const progressFillEl = elFn('span', {
+    className: 'morph-progress-fill',
+    'aria-hidden': 'true'
+  });
+  const progressRailEl = elFn(
     'span',
-    { className: 'chapter-dock-hint', 'aria-hidden': 'true' },
-    'Scroll · ↑↓'
+    { className: 'morph-progress-rail', 'aria-hidden': 'true' },
+    progressFillEl
   );
 
   const barEl = elFn(
@@ -543,207 +544,510 @@ export function attachMobileLandingDeck({
       },
       ...dotButtons
     ),
-    dockHintEl
+    progressRailEl
   );
 
-  const initialNextChapter = MOBILE_LANDING_CHAPTERS[activeIndex + 1] || null;
-  const scrollCueLabelEl = elFn(
-    'span',
-    { className: 'chapter-scroll-cue-label' },
-    initialNextChapter ? `Scroll for ${initialNextChapter.label}` : ''
-  );
-  const scrollCueIconEl = elFn(
-    'span',
-    { className: 'chapter-scroll-cue-icon', 'aria-hidden': 'true' },
-    typeof iconFn === 'function' ? iconFn('chevronDown', 15) : null
-  );
-  const scrollCueEl = elFn(
-    'button',
-    {
-      type: 'button',
-      className: 'chapter-scroll-cue',
-      'aria-label': initialNextChapter
-        ? `Scroll or press to continue to ${initialNextChapter.label}`
-        : 'Continue to next section',
-      onClick: () => goNext()
-    },
-    scrollCueLabelEl,
-    scrollCueIconEl
-  );
+  function isDetached() {
+    if (shellEl && shellEl.isConnected === true) {
+      hasBeenConnected = true;
+    }
+    return hasBeenConnected && Boolean(shellEl && shellEl.isConnected === false);
+  }
+
+  function isMorphEnabled() {
+    return !subpageActive && !reducedMotion && !destroyed && !isDetached();
+  }
 
   function isActive() {
-    return !subpageActive && !destroyed && !(shellEl && shellEl.isConnected === false);
+    return isMorphEnabled();
   }
 
   function checkLifecycle() {
-    if (destroyed || (shellEl && shellEl.isConnected === false)) {
+    if (destroyed || isDetached()) {
       destroy();
       return false;
     }
     return true;
   }
 
-  function isNavigationBlocked() {
-    if (typeof document !== 'undefined') {
-      if (document.documentElement?.classList?.contains('swarm-scroll-locked')) {
-        return true;
-      }
-      if (
-        typeof document.querySelector === 'function' &&
-        document.querySelector(
-          '.modal-backdrop:not(.closing), [aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden]), .swarm-intro-overlay'
-        )
-      ) {
-        return true;
-      }
+  function stopRaf() {
+    if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafId);
     }
+    rafId = 0;
+    lastFrameAt = 0;
+  }
+
+  function stopMeasureRaf() {
     if (
-      shellEl &&
-      typeof shellEl.querySelector === 'function' &&
-      shellEl.querySelector('.landing-nav-item.is-dropdown-open, .landing-nav-links.is-open')
+      measureRafId &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelAnimationFrame === 'function'
     ) {
-      return true;
+      window.cancelAnimationFrame(measureRafId);
     }
-    return false;
+    measureRafId = 0;
   }
 
-  function clearAnimationClasses() {
-    if (animCleanupTimer !== null) {
-      clearTimeout(animCleanupTimer);
-      animCleanupTimer = null;
-    }
-    if (!mainEl || typeof mainEl.querySelectorAll !== 'function') return;
-    const nodes = mainEl.querySelectorAll('.mobile-chapter-enter-next, .mobile-chapter-enter-prev');
-    for (let i = 0; i < nodes.length; i += 1) {
-      nodes[i].classList.remove('mobile-chapter-enter-next', 'mobile-chapter-enter-prev');
-    }
-  }
-
-  function ensureScrollCueAttached() {
-    if (!mainEl || !scrollCueEl) return;
-    const alreadyAttached =
-      scrollCueEl.parentNode === mainEl ||
-      (Array.isArray(mainEl.children) && mainEl.children.includes(scrollCueEl));
-    if (!alreadyAttached && typeof mainEl.appendChild === 'function') {
-      mainEl.appendChild(scrollCueEl);
+  function disconnectResizeObserver() {
+    if (resizeObserver) {
+      try {
+        resizeObserver.disconnect();
+      } catch {
+        // Ignore observer disconnect errors
+      }
+      resizeObserver = null;
     }
   }
 
-  function updateControls() {
-    const enabled = !subpageActive && !destroyed;
-    const ch = MOBILE_LANDING_CHAPTERS[activeIndex] || MOBILE_LANDING_CHAPTERS[0];
-    labelEl.textContent = ch.label;
-    counterEl.textContent = `${activeIndex + 1} / ${MOBILE_LANDING_CHAPTERS.length}`;
+  function updateIndicator(nextIndex, progressValue) {
+    const clampedIdx = clampChapterIndex(nextIndex);
+    activeIndex = clampedIdx;
 
-    for (let i = 0; i < dotButtons.length; i += 1) {
-      const active = i === activeIndex;
-      dotButtons[i].classList.toggle('is-active', active);
-      dotButtons[i].setAttribute('aria-selected', active ? 'true' : 'false');
-      dotButtons[i].setAttribute('aria-current', active ? 'step' : 'false');
-    }
-
-    const nextChapter = MOBILE_LANDING_CHAPTERS[activeIndex + 1] || null;
-    if (nextChapter) {
-      scrollCueLabelEl.textContent = `Scroll for ${nextChapter.label}`;
-      scrollCueEl.setAttribute(
-        'aria-label',
-        `Scroll or press to continue to ${nextChapter.label}`
-      );
-    }
-    scrollCueEl.hidden = !enabled || !nextChapter;
-  }
-
-  function applyVisibility({ animateDirection = null } = {}) {
-    if (destroyed || !shellEl || !mainEl) return;
-    const enabled = !subpageActive;
-    const activeId = MOBILE_LANDING_CHAPTERS[activeIndex].id;
-
-    shellEl.classList.toggle('is-landing-deck', enabled);
-    shellEl.classList.toggle('is-mobile-deck', enabled && mobileActive);
-    if (shellEl.dataset) {
-      if (enabled) {
-        shellEl.dataset.activeChapter = activeId;
-      } else {
-        delete shellEl.dataset.activeChapter;
+    if (clampedIdx !== lastRenderedActiveIndex) {
+      lastRenderedActiveIndex = clampedIdx;
+      const ch = MOBILE_LANDING_CHAPTERS[clampedIdx] || MOBILE_LANDING_CHAPTERS[0];
+      labelEl.textContent = ch.label;
+      counterEl.textContent = `${clampedIdx + 1} / ${MOBILE_LANDING_CHAPTERS.length}`;
+      if (shellEl && shellEl.dataset && isMorphEnabled()) {
+        shellEl.dataset.activeChapter = ch.id;
+      }
+      for (let i = 0; i < dotButtons.length; i += 1) {
+        const active = i === clampedIdx;
+        dotButtons[i].classList.toggle('is-active', active);
+        dotButtons[i].setAttribute('aria-selected', active ? 'true' : 'false');
+        dotButtons[i].setAttribute('aria-current', active ? 'step' : 'false');
       }
     }
-    barEl.hidden = !enabled;
 
-    if (enabled) {
-      ensureScrollCueAttached();
-    }
+    const p = clamp(progressValue, 0, 1);
+    setStyleIfChanged(progressFillEl, 'transform', `scaleX(${p.toFixed(4)})`);
+  }
 
-    clearAnimationClasses();
+  function unwrapMorphTrack() {
+    stopRaf();
+    stopMeasureRaf();
+    disconnectResizeObserver();
 
-    const chapterNodes = mainEl.querySelectorAll('[data-mobile-chapter]');
-    const shouldAnimate = enabled && animateDirection && !isReducedMotionPreferred();
-    const animClass =
-      animateDirection === 'prev' ? 'mobile-chapter-enter-prev' : 'mobile-chapter-enter-next';
-
-    for (let i = 0; i < chapterNodes.length; i += 1) {
-      const node = chapterNodes[i];
-      const matches = node.dataset.mobileChapter === activeId;
-      if (!enabled) {
-        node.removeAttribute('data-mobile-chapter-active');
-        continue;
-      }
-      node.setAttribute('data-mobile-chapter-active', matches ? 'true' : 'false');
-      if (matches) {
-        clearPendingScrollRevealIn(node);
-        if (shouldAnimate) {
-          void node.offsetWidth;
-          node.classList.add(animClass);
+    if (trackEl && mainEl) {
+      const trackInMain =
+        trackEl.parentNode === mainEl ||
+        (Array.isArray(mainEl.children) && mainEl.children.includes(trackEl));
+      if (trackInMain) {
+        // Restore original section nodes directly into mainEl in order
+        for (let i = 0; i < sceneEntries.length; i += 1) {
+          const entry = sceneEntries[i];
+          for (let j = 0; j < entry.visualNodes.length; j += 1) {
+            clearMorphInlineStyles(entry.visualNodes[j]);
+            entry.visualNodes[j].classList?.remove('sr-pending', 'sr-animating', 'stagger-item');
+          }
+          for (let j = 0; j < entry.copyNodes.length; j += 1) {
+            clearMorphInlineStyles(entry.copyNodes[j]);
+            entry.copyNodes[j].classList?.remove('sr-pending', 'sr-animating', 'stagger-item');
+          }
+          for (let j = 0; j < entry.originalNodes.length; j += 1) {
+            const orig = entry.originalNodes[j];
+            orig.removeAttribute?.('data-mobile-chapter-active');
+            clearMorphInlineStyles(orig);
+            if (typeof mainEl.insertBefore === 'function') {
+              mainEl.insertBefore(orig, trackEl);
+            } else if (typeof mainEl.appendChild === 'function') {
+              mainEl.appendChild(orig);
+            }
+          }
+        }
+        if (typeof trackEl.remove === 'function') {
+          trackEl.remove();
+        } else if (Array.isArray(mainEl.children)) {
+          const idx = mainEl.children.indexOf(trackEl);
+          if (idx >= 0) mainEl.children.splice(idx, 1);
         }
       }
     }
 
-    if (shouldAnimate) {
-      animCleanupTimer = setTimeout(() => {
-        clearAnimationClasses();
-      }, CHAPTER_ANIM_CLEANUP_MS);
-    }
-
-    updateControls();
+    trackEl = null;
+    stageEl = null;
+    sceneEntries = [];
+    cachedLayout = null;
+    lastRenderedActiveIndex = -1;
   }
 
-  function goToChapter(
-    targetIndex,
-    { forceDirection = null, scrollReset = true, fromWheel = false } = {}
-  ) {
-    if (!checkLifecycle()) return false;
-    const nextIdx = clampChapterIndex(targetIndex);
-    wheelEdgeAccum = 0;
-    wheelLastAt = null;
-    if (!fromWheel) {
-      wheelTailLatch = null;
+  function applyMorphFrame(progressValue) {
+    if (!cachedLayout || sceneEntries.length === 0) return;
+
+    const state = evaluateScrollMorphState(progressValue, cachedLayout);
+    updateIndicator(state.activeIndex, state.progress);
+
+    for (let i = 0; i < sceneEntries.length; i += 1) {
+      const entry = sceneEntries[i];
+      const s = state.scenes[i];
+      if (!s) continue;
+
+      if (!s.visible) {
+        if (entry.wasVisible !== false) {
+          entry.wasVisible = false;
+          entry.wasInteractive = false;
+          entry.wasMorphing = false;
+          setStyleIfChanged(entry.sceneEl, 'display', 'none');
+          setStyleIfChanged(entry.sceneEl, 'opacity', '0');
+          setStyleIfChanged(entry.sceneEl, 'visibility', 'hidden');
+          setStyleIfChanged(entry.sceneEl, 'pointerEvents', 'none');
+          setStyleIfChanged(entry.sceneEl, 'zIndex', '0');
+          entry.sceneEl.classList?.add('sr-pending');
+          entry.sceneEl.classList?.remove('sr-animating');
+          entry.sceneEl.setAttribute('aria-hidden', 'true');
+          entry.sceneEl.setAttribute('data-morph-visible', 'false');
+        }
+        continue;
+      }
+
+      if (entry.wasVisible !== true) {
+        entry.wasVisible = true;
+        setStyleIfChanged(entry.sceneEl, 'display', '');
+        setStyleIfChanged(entry.sceneEl, 'visibility', 'visible');
+        entry.sceneEl.classList?.remove('sr-pending');
+        entry.sceneEl.setAttribute('data-morph-visible', 'true');
+      }
+
+      const isMorphing = s.opacity < 0.999 || s.visualOpacity < 0.999 || s.copyOpacity < 0.999;
+      if (entry.wasMorphing !== isMorphing) {
+        entry.wasMorphing = isMorphing;
+        entry.sceneEl.classList?.toggle('sr-animating', isMorphing);
+      }
+
+      if (entry.wasInteractive !== s.interactive) {
+        entry.wasInteractive = s.interactive;
+        setStyleIfChanged(entry.sceneEl, 'pointerEvents', s.interactive ? 'auto' : 'none');
+        entry.sceneEl.setAttribute('aria-hidden', s.interactive ? 'false' : 'true');
+      }
+
+      setStyleIfChanged(entry.sceneEl, 'zIndex', String(s.zIndex));
+      setStyleIfChanged(entry.sceneEl, 'opacity', s.opacity.toFixed(4));
+      setStyleIfChanged(
+        entry.sceneEl,
+        'transform',
+        `translate3d(0, ${s.sceneY.toFixed(2)}px, 0) scale(${s.sceneScale.toFixed(4)})`
+      );
+      setStyleIfChanged(
+        entry.sceneEl,
+        'clipPath',
+        formatInsetClip(s.sceneClipTop, 0, s.sceneClipBottom, s.sceneClipRadius)
+      );
+
+      setStyleIfChanged(
+        entry.sheetEl,
+        'transform',
+        `translate3d(0, ${(-s.panY).toFixed(2)}px, 0)`
+      );
+
+      const visTransform = `translate3d(0, ${s.visualY.toFixed(2)}px, 0) scale(${s.visualScale.toFixed(4)})`;
+      const visOpacity = s.visualOpacity.toFixed(4);
+      const visClip = formatInsetClip(
+        s.visualClipTop,
+        s.visualClipSide,
+        s.visualClipBottom,
+        s.visualClipRadius
+      );
+      for (let j = 0; j < entry.visualNodes.length; j += 1) {
+        const vn = entry.visualNodes[j];
+        setStyleIfChanged(vn, 'transform', visTransform);
+        setStyleIfChanged(vn, 'opacity', visOpacity);
+        setStyleIfChanged(vn, 'clipPath', visClip);
+      }
+
+      const copyTransform = `translate3d(0, ${s.copyY.toFixed(2)}px, 0)`;
+      const copyOpacity = s.copyOpacity.toFixed(4);
+      for (let j = 0; j < entry.copyNodes.length; j += 1) {
+        const cn = entry.copyNodes[j];
+        setStyleIfChanged(cn, 'transform', copyTransform);
+        setStyleIfChanged(cn, 'opacity', copyOpacity);
+      }
+    }
+  }
+
+  function measureAndSyncLayout({ snapProgress = false } = {}) {
+    if (!isMorphEnabled() || !trackEl || sceneEntries.length === 0) return;
+
+    const viewportH = getViewportHeight();
+    const measuredTopbarH =
+      topbarEl && typeof topbarEl.offsetHeight === 'number' && topbarEl.offsetHeight > 0
+        ? topbarEl.offsetHeight
+        : mobileActive
+          ? 56
+          : 66;
+    const topPad = measuredTopbarH + (mobileActive ? 12 : 18);
+    const bottomReserve = mobileActive ? 144 : 92;
+
+    if (shellEl && shellEl.style && typeof shellEl.style.setProperty === 'function') {
+      shellEl.style.setProperty('--morph-topbar-h', `${measuredTopbarH}px`);
+      shellEl.style.setProperty('--morph-stage-top', `${topPad}px`);
+      shellEl.style.setProperty('--morph-stage-bottom', `${bottomReserve}px`);
     }
 
-    if (nextIdx === activeIndex && !forceDirection) {
-      if (scrollReset && typeof onScrollTop === 'function') {
-        onScrollTop();
+    // Batch-show any hidden scenes solely to measure natural sheet heights on mount/resize
+    const temporarilyShown = [];
+    for (let i = 0; i < sceneEntries.length; i += 1) {
+      const entry = sceneEntries[i];
+      if (entry.sceneEl?.style?.display === 'none') {
+        entry.sceneEl.style.display = '';
+        entry.wasVisible = null;
+        temporarilyShown.push(entry);
       }
-      return false;
     }
-    const direction = forceDirection || (nextIdx > activeIndex ? 'next' : 'prev');
+
+    const heights = sceneEntries.map((entry) => {
+      const h = Math.max(
+        Number(entry.sheetEl?.scrollHeight || 0),
+        Number(entry.sheetEl?.offsetHeight || 0)
+      );
+      return h > 0 ? h : viewportH - topPad - bottomReserve;
+    });
+
+    for (let i = 0; i < temporarilyShown.length; i += 1) {
+      temporarilyShown[i].sceneEl.style.display = 'none';
+    }
+
+    cachedLayout = buildScrollMorphLayout({
+      viewportHeight: viewportH,
+      topOffset: topPad,
+      bottomReserve,
+      sectionHeights: heights
+    });
+
+    setStyleIfChanged(trackEl, 'height', `${cachedLayout.trackHeight}px`);
+
+    const scrollY = getWindowScrollY();
+    targetProgress = clamp(scrollY / cachedLayout.maxScroll, 0, 1);
+    if (snapProgress) {
+      currentProgress = targetProgress;
+      stopRaf();
+      applyMorphFrame(currentProgress);
+    } else {
+      applyMorphFrame(currentProgress);
+      startRafLoop();
+    }
+  }
+
+  function scheduleMeasure() {
+    if (measureRafId || !isMorphEnabled()) return;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      measureRafId = window.requestAnimationFrame(() => {
+        measureRafId = 0;
+        measureAndSyncLayout({ snapProgress: false });
+      });
+    } else {
+      measureAndSyncLayout({ snapProgress: true });
+    }
+  }
+
+  function mountMorphTrack() {
+    if (!mainEl || !isMorphEnabled()) return;
+    // If already mounted and still attached in mainEl, just re-measure
+    if (
+      trackEl &&
+      (trackEl.parentNode === mainEl ||
+        (Array.isArray(mainEl.children) && mainEl.children.includes(trackEl)))
+    ) {
+      measureAndSyncLayout({ snapProgress: true });
+      return;
+    }
+
+    unwrapMorphTrack();
+
+    const directChildren = Array.from(mainEl.children || []);
+    if (directChildren.length === 0) return;
+
+    // Group existing DOM nodes into the 5 chapters, preserving order and including
+    // any leading non-chapter callouts inside Chapter 0 (Overview)
+    const buckets = MOBILE_LANDING_CHAPTERS.map(() => []);
+    for (let i = 0; i < directChildren.length; i += 1) {
+      const child = directChildren[i];
+      const chId = child?.dataset?.mobileChapter;
+      const idx = chId ? resolveMobileChapterIndex(chId) : 0;
+      const targetBucket = idx >= 0 ? idx : 0;
+      buckets[targetBucket].push(child);
+    }
+
+    stageEl = elFn('div', { className: 'landing-morph-stage' });
+    trackEl = elFn('div', { className: 'landing-morph-track' }, stageEl);
+
+    sceneEntries = MOBILE_LANDING_CHAPTERS.map((chapter, idx) => {
+      const nodes = buckets[idx];
+      const sheetEl = elFn('div', { className: 'landing-morph-sheet' });
+      for (let j = 0; j < nodes.length; j += 1) {
+        clearPendingScrollRevealIn(nodes[j]);
+        nodes[j].removeAttribute?.('data-mobile-chapter-active');
+        sheetEl.appendChild(nodes[j]);
+      }
+
+      // Include scroll-reveal + stagger-item so WebGL liquid-glass fades surfaces
+      // in 1:1 lockstep with scene opacity during morphs (with zero CSS transition)
+      const sceneEl = elFn(
+        'div',
+        {
+          className: 'landing-morph-scene scroll-reveal stagger-item',
+          dataset: { morphChapter: chapter.id }
+        },
+        sheetEl
+      );
+      stageEl.appendChild(sceneEl);
+
+      const visualNodes = collectTopLevelMatches(sheetEl, VISUAL_LAYER_SELECTOR);
+      const copyNodes = collectTopLevelMatches(sheetEl, COPY_LAYER_SELECTOR);
+      for (let j = 0; j < visualNodes.length; j += 1) {
+        visualNodes[j].classList?.add('scroll-reveal', 'stagger-item');
+      }
+      for (let j = 0; j < copyNodes.length; j += 1) {
+        copyNodes[j].classList?.add('scroll-reveal', 'stagger-item');
+      }
+
+      return {
+        index: idx,
+        id: chapter.id,
+        sceneEl,
+        sheetEl,
+        originalNodes: nodes,
+        visualNodes,
+        copyNodes,
+        wasVisible: null,
+        wasInteractive: null,
+        wasMorphing: null
+      };
+    });
+
+    mainEl.appendChild(trackEl);
+
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleMeasure();
+      });
+      for (let i = 0; i < sceneEntries.length; i += 1) {
+        try {
+          resizeObserver.observe(sceneEntries[i].sheetEl);
+        } catch {
+          // Ignore non-Element mocks
+        }
+      }
+    }
+
+    measureAndSyncLayout({ snapProgress: true });
+    if (!hasBeenConnected && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        if (!checkLifecycle() || !isMorphEnabled()) return;
+        measureAndSyncLayout({ snapProgress: true });
+      });
+    }
+  }
+
+  function tickRaf(now) {
+    rafId = 0;
+    if (!checkLifecycle() || !isMorphEnabled() || !cachedLayout) return;
+
+    const dtMs = lastFrameAt ? now - lastFrameAt : 16.6667;
+    lastFrameAt = now;
+
+    const { value, settled } = stepLerpProgress(currentProgress, targetProgress, {
+      factor: DEFAULT_LERP_FACTOR,
+      dtMs,
+      epsilon: DEFAULT_SETTLE_EPSILON
+    });
+    currentProgress = value;
+    applyMorphFrame(currentProgress);
+
+    if (!settled && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(tickRaf);
+    } else {
+      lastFrameAt = 0;
+    }
+  }
+
+  function startRafLoop() {
+    if (rafId || !isMorphEnabled() || !cachedLayout) return;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      lastFrameAt = 0;
+      rafId = window.requestAnimationFrame(tickRaf);
+    } else {
+      currentProgress = targetProgress;
+      applyMorphFrame(currentProgress);
+    }
+  }
+
+  function syncShellClasses() {
+    if (destroyed || !shellEl) return;
+    const enabled = isMorphEnabled();
+    shellEl.classList.toggle('is-landing-deck', enabled);
+    shellEl.classList.toggle('is-landing-morph', enabled);
+    shellEl.classList.toggle('is-mobile-deck', enabled && mobileActive);
+
+    if (shellEl.dataset) {
+      if (enabled) {
+        const ch = MOBILE_LANDING_CHAPTERS[activeIndex] || MOBILE_LANDING_CHAPTERS[0];
+        shellEl.dataset.activeChapter = ch.id;
+      } else {
+        delete shellEl.dataset.activeChapter;
+      }
+    }
+
+    barEl.hidden = !enabled;
+  }
+
+  function refreshMode() {
+    if (destroyed || !shellEl || !mainEl) return;
+    syncShellClasses();
+    if (isMorphEnabled()) {
+      mountMorphTrack();
+    } else {
+      unwrapMorphTrack();
+      // In reduced-motion stacked mode or subpages, ensure scroll-reveal never hides content
+      clearPendingScrollRevealIn(mainEl);
+    }
+  }
+
+  function scrollToChapterY(y) {
+    const targetY = Math.max(0, Math.round(Number(y) || 0));
+    if (targetY === 0 && typeof onScrollTop === 'function') {
+      onScrollTop();
+    } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      try {
+        window.scrollTo({ left: 0, top: targetY, behavior: reducedMotion ? 'instant' : 'smooth' });
+      } catch {
+        window.scrollTo(0, targetY);
+      }
+    }
+    if (cachedLayout) {
+      targetProgress = clamp(targetY / cachedLayout.maxScroll, 0, 1);
+      startRafLoop();
+    }
+  }
+
+  function goToChapter(targetIndex) {
+    if (!checkLifecycle()) return false;
+    const nextIdx = clampChapterIndex(targetIndex);
+    if (isMorphEnabled() && cachedLayout && cachedLayout.segments[nextIdx]) {
+      const targetY = cachedLayout.segments[nextIdx].panStartY;
+      scrollToChapterY(targetY);
+      if (topbarEl) {
+        topbarEl.classList.remove('is-scroll-hidden');
+      }
+      return true;
+    }
+
+    // Stacked / reduced-motion fallback: update active index and scroll to top if 0
     activeIndex = nextIdx;
-    applyVisibility({ animateDirection: direction });
-    if (topbarEl) {
-      topbarEl.classList.remove('is-scroll-hidden');
-    }
-    if (scrollReset && typeof onScrollTop === 'function') {
+    if (nextIdx === 0 && typeof onScrollTop === 'function') {
       onScrollTop();
     }
     return true;
   }
 
-  function goNext(opts = {}) {
+  function goNext() {
     if (activeIndex >= MOBILE_LANDING_CHAPTERS.length - 1) return false;
-    return goToChapter(activeIndex + 1, { ...opts, forceDirection: 'next' });
+    return goToChapter(activeIndex + 1);
   }
 
-  function goPrev(opts = {}) {
+  function goPrev() {
     if (activeIndex <= 0) return false;
-    return goToChapter(activeIndex - 1, { ...opts, forceDirection: 'prev' });
+    return goToChapter(activeIndex - 1);
   }
 
   function goToChapterByTarget(target) {
@@ -752,288 +1056,94 @@ export function attachMobileLandingDeck({
     return goToChapter(idx);
   }
 
-  // Vertical edge-scroll touch detection (works on phones & touch tablets)
-  let touchStartX = 0;
-  let touchStartY = 0;
-  let touchStartScrollY = 0;
-  let touchTracking = false;
+  // Passive scroll listener: never preventDefault, drives continuous progress
+  const onScroll = () => {
+    if (!checkLifecycle() || !isMorphEnabled() || !cachedLayout) return;
+    const scrollY = getWindowScrollY();
+    targetProgress = clamp(scrollY / cachedLayout.maxScroll, 0, 1);
+    startRafLoop();
+  };
 
-  const onTouchStart = (e) => {
+  const onResize = () => {
     if (!checkLifecycle()) return;
-    if (!isActive() || isNavigationBlocked()) {
-      touchTracking = false;
-      return;
-    }
-    if (!e.touches || e.touches.length !== 1) {
-      touchTracking = false;
-      return;
-    }
-    if (shouldIgnoreSwipeTarget(e.target)) {
-      touchTracking = false;
-      return;
-    }
-    const now = Date.now();
-    if (now - lastTouchFlipAt < DEFAULT_TOUCH_COOLDOWN_MS) {
-      touchTracking = false;
-      return;
-    }
-    touchStartX = e.touches[0].clientX;
-    touchStartY = e.touches[0].clientY;
-    touchStartScrollY = getScrollMetrics().scrollY;
-    touchTracking = true;
+    mobileActive = isPhoneViewport();
+    syncShellClasses();
+    scheduleMeasure();
   };
 
-  const onTouchEnd = (e) => {
+  const onReducedMotionChange = () => {
     if (!checkLifecycle()) return;
-    if (!touchTracking || !isActive() || isNavigationBlocked()) {
-      touchTracking = false;
-      return;
-    }
-    touchTracking = false;
-    const touch = e.changedTouches && e.changedTouches[0];
-    if (!touch) return;
-    const dx = touch.clientX - touchStartX;
-    const dy = touch.clientY - touchStartY;
-    const { scrollY: endScrollY, maxScrollY } = getScrollMetrics();
-    const now = Date.now();
-    const step = evaluateTouchChapterStep({
-      dx,
-      dy,
-      startScrollY: touchStartScrollY,
-      endScrollY,
-      maxScrollY,
-      now,
-      lastFlipAt: lastTouchFlipAt,
-      canGoNext: activeIndex < MOBILE_LANDING_CHAPTERS.length - 1,
-      canGoPrev: activeIndex > 0
-    });
-    if (step === 'next') {
-      lastTouchFlipAt = now;
-      lastWheelFlipAt = now;
-      goNext();
-    } else if (step === 'prev') {
-      lastTouchFlipAt = now;
-      lastWheelFlipAt = now;
-      goPrev();
-    }
+    const nextReduced = isReducedMotionPreferred();
+    if (nextReduced === reducedMotion) return;
+    reducedMotion = nextReduced;
+    refreshMode();
   };
-
-  const onTouchCancel = () => {
-    touchTracking = false;
-  };
-
-  // Global smart edge-scroll wheel listener (desktop trackpad & mouse wheel)
-  const onWheel = (e) => {
-    if (!checkLifecycle()) return;
-    if (!isActive()) return;
-    if (!e || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (isNavigationBlocked()) return;
-    if (isEditableTarget(e.target) || shouldIgnoreWheelTarget(e.target)) return;
-    if (canInnerContainerScroll(e.target, Number(e.deltaY) || 0, shellEl)) {
-      wheelEdgeAccum = 0;
-      wheelLastAt = null;
-      return;
-    }
-
-    const now = Date.now();
-    const { scrollY, maxScrollY } = getScrollMetrics();
-    const step = evaluateWheelChapterStep({
-      deltaY: e.deltaY,
-      deltaX: e.deltaX,
-      deltaMode: e.deltaMode,
-      scrollY,
-      maxScrollY,
-      now,
-      lastFlipAt: lastWheelFlipAt,
-      edgeAccum: wheelEdgeAccum,
-      lastWheelAt: wheelLastAt,
-      tailLatch: wheelTailLatch,
-      canGoNext: activeIndex < MOBILE_LANDING_CHAPTERS.length - 1,
-      canGoPrev: activeIndex > 0
-    });
-
-    wheelEdgeAccum = step.edgeAccum;
-    wheelTailLatch = step.tailLatch;
-    wheelLastAt = now;
-
-    if (step.action === 'next') {
-      e.preventDefault?.();
-      lastWheelFlipAt = now;
-      lastTouchFlipAt = now;
-      goNext({ fromWheel: true });
-      return;
-    }
-    if (step.action === 'prev') {
-      e.preventDefault?.();
-      lastWheelFlipAt = now;
-      lastTouchFlipAt = now;
-      goPrev({ fromWheel: true });
-      return;
-    }
-    if (step.absorbedTail) {
-      e.preventDefault?.();
-    }
-  };
-
-  // Single unified global keyboard handler (no duplicate barEl handler)
-  const onKeyDown = (e) => {
-    if (!checkLifecycle()) return;
-    if (!isActive()) return;
-    if (!e || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (isNavigationBlocked()) return;
-
-    const target =
-      e.target || (typeof document !== 'undefined' ? document.activeElement : null);
-    if (isEditableTarget(target)) return;
-
-    const inBar = Boolean(
-      barEl &&
-        (target === barEl ||
-          (typeof barEl.contains === 'function' && target && barEl.contains(target)))
-    );
-    const inSegmented =
-      !inBar &&
-      Boolean(
-        target &&
-          typeof target.closest === 'function' &&
-          target.closest('.segmented, .admin-seg-tabs')
-      );
-
-    if (e.key === 'ArrowRight') {
-      if (inSegmented) return;
-      if (inBar || activeIndex < MOBILE_LANDING_CHAPTERS.length - 1) {
-        e.preventDefault?.();
-        goNext();
-      }
-      return;
-    }
-
-    if (e.key === 'ArrowLeft') {
-      if (inSegmented) return;
-      if (inBar || activeIndex > 0) {
-        e.preventDefault?.();
-        goPrev();
-      }
-      return;
-    }
-
-    if (e.key === 'ArrowDown') {
-      if (inBar) {
-        e.preventDefault?.();
-        goNext();
-        return;
-      }
-      const { scrollY, maxScrollY } = getScrollMetrics();
-      const atBottom =
-        maxScrollY <= DEFAULT_WHEEL_EDGE_TOLERANCE_PX ||
-        scrollY >= maxScrollY - DEFAULT_WHEEL_EDGE_TOLERANCE_PX;
-      if (atBottom && activeIndex < MOBILE_LANDING_CHAPTERS.length - 1) {
-        e.preventDefault?.();
-        goNext();
-      }
-      return;
-    }
-
-    if (e.key === 'ArrowUp') {
-      if (inBar) {
-        e.preventDefault?.();
-        goPrev();
-        return;
-      }
-      const { scrollY, maxScrollY } = getScrollMetrics();
-      const atTop =
-        maxScrollY <= DEFAULT_WHEEL_EDGE_TOLERANCE_PX ||
-        scrollY <= DEFAULT_WHEEL_EDGE_TOLERANCE_PX;
-      if (atTop && activeIndex > 0) {
-        e.preventDefault?.();
-        goPrev();
-      }
-    }
-  };
-
-  if (mainEl && typeof mainEl.addEventListener === 'function') {
-    mainEl.addEventListener('touchstart', onTouchStart, { passive: true });
-    mainEl.addEventListener('touchend', onTouchEnd, { passive: true });
-    mainEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
-  }
 
   const hasWindowListeners =
     typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   if (hasWindowListeners) {
-    window.addEventListener('wheel', onWheel, { passive: false });
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
   }
 
-  // Responsive breakpoint listener keeps .is-mobile-deck synced across resizes
-  let mql = null;
-  let boundResizeListener = false;
-  const onViewportChange = () => {
-    if (!checkLifecycle()) return;
-    const nextMobile = isPhoneViewport();
-    if (nextMobile === mobileActive) return;
-    mobileActive = nextMobile;
-    applyVisibility({ animateDirection: null });
-  };
-
+  let mobileMql = null;
+  let reducedMql = null;
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    mql = window.matchMedia(`(max-width: ${MOBILE_DECK_BREAKPOINT_PX}px)`);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onViewportChange);
-    } else if (typeof mql.addListener === 'function') {
-      mql.addListener(onViewportChange);
+    mobileMql = window.matchMedia(`(max-width: ${MOBILE_DECK_BREAKPOINT_PX}px)`);
+    if (typeof mobileMql.addEventListener === 'function') {
+      mobileMql.addEventListener('change', onResize);
+    } else if (typeof mobileMql.addListener === 'function') {
+      mobileMql.addListener(onResize);
     }
-  } else if (hasWindowListeners) {
-    window.addEventListener('resize', onViewportChange, { passive: true });
-    boundResizeListener = true;
+
+    reducedMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof reducedMql.addEventListener === 'function') {
+      reducedMql.addEventListener('change', onReducedMotionChange);
+    } else if (typeof reducedMql.addListener === 'function') {
+      reducedMql.addListener(onReducedMotionChange);
+    }
   }
 
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    clearAnimationClasses();
-    wheelEdgeAccum = 0;
-    wheelLastAt = null;
-    wheelTailLatch = null;
-
-    if (mainEl && typeof mainEl.removeEventListener === 'function') {
-      mainEl.removeEventListener('touchstart', onTouchStart);
-      mainEl.removeEventListener('touchend', onTouchEnd);
-      mainEl.removeEventListener('touchcancel', onTouchCancel);
-    }
+    unwrapMorphTrack();
 
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('keydown', onKeyDown);
-      if (boundResizeListener) {
-        window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+    }
+
+    if (mobileMql) {
+      if (typeof mobileMql.removeEventListener === 'function') {
+        mobileMql.removeEventListener('change', onResize);
+      } else if (typeof mobileMql.removeListener === 'function') {
+        mobileMql.removeListener(onResize);
       }
     }
 
-    if (mql) {
-      if (typeof mql.removeEventListener === 'function') {
-        mql.removeEventListener('change', onViewportChange);
-      } else if (typeof mql.removeListener === 'function') {
-        mql.removeListener(onViewportChange);
+    if (reducedMql) {
+      if (typeof reducedMql.removeEventListener === 'function') {
+        reducedMql.removeEventListener('change', onReducedMotionChange);
+      } else if (typeof reducedMql.removeListener === 'function') {
+        reducedMql.removeListener(onReducedMotionChange);
       }
     }
 
-    if (scrollCueEl) {
-      if (typeof scrollCueEl.remove === 'function') {
-        scrollCueEl.remove();
-      } else if (mainEl && Array.isArray(mainEl.children)) {
-        const idx = mainEl.children.indexOf(scrollCueEl);
-        if (idx >= 0) mainEl.children.splice(idx, 1);
-      }
+    if (shellEl) {
+      shellEl.classList.remove('is-landing-deck', 'is-landing-morph', 'is-mobile-deck');
+      if (shellEl.dataset) delete shellEl.dataset.activeChapter;
     }
   }
 
-  applyVisibility({ animateDirection: null });
+  refreshMode();
 
   return {
     barEl,
-    scrollCueEl,
     isActive,
     getActiveIndex: () => activeIndex,
+    getProgress: () => currentProgress,
+    getLayout: () => cachedLayout,
     goToChapter,
     goToChapterByTarget,
     goNext,
@@ -1041,14 +1151,14 @@ export function attachMobileLandingDeck({
     sync({ isSubpage: nextSubpage = subpageActive, resetToOverview = false } = {}) {
       if (!checkLifecycle()) return;
       subpageActive = Boolean(nextSubpage);
+      mobileActive = isPhoneViewport();
+      reducedMotion = isReducedMotionPreferred();
       if (resetToOverview) {
         activeIndex = 0;
+        targetProgress = 0;
+        currentProgress = 0;
       }
-      wheelEdgeAccum = 0;
-      wheelLastAt = null;
-      wheelTailLatch = null;
-      mobileActive = isPhoneViewport();
-      applyVisibility({ animateDirection: null });
+      refreshMode();
     },
     destroy
   };
