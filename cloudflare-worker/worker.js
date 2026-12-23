@@ -36,11 +36,38 @@ const ALLOWED_PATH_PATTERNS = [
   /^\/api\/v1\/users\/self\/upcoming_events$/,
   /^\/api\/v1\/courses$/,
   /^\/api\/v1\/courses\/\d+\/assignments$/,
+  /^\/api\/v1\/courses\/\d+\/assignments\/\d+$/,
   /^\/api\/v1\/courses\/\d+\/students\/submissions$/,
   /^\/api\/v1\/courses\/\d+\/assignments\/\d+\/submissions\/self$/,
+  /^\/api\/v1\/courses\/\d+\/pages$/,
+  /^\/api\/v1\/courses\/\d+\/pages\/(?!.*\.\.)(?!.*%2[fFeE])[a-zA-Z0-9._~%-]{1,200}$/,
+  /^\/api\/v1\/courses\/\d+\/files$/,
+  /^\/api\/v1\/courses\/\d+\/files\/\d+$/,
+  /^\/api\/v1\/files\/\d+$/,
+  /^\/courses\/\d+\/files\/\d+\/download$/,
+  /^\/files\/\d+\/download$/,
   /^\/api\/v1\/planner\/items$/,
   /^\/api\/v1\/announcements$/
 ];
+
+const FILE_DOWNLOAD_PATH_PATTERNS = [
+  /^\/courses\/\d+\/files\/\d+\/download$/,
+  /^\/files\/\d+\/download$/
+];
+
+function isCanvasFileDownloadPath(pathname) {
+  return FILE_DOWNLOAD_PATH_PATTERNS.some((rx) => rx.test(String(pathname || '')));
+}
+
+function isAllowedCanvasFileCdnHost(rawHost, canvasHost) {
+  const host = String(rawHost || '').trim().toLowerCase();
+  if (!host) return false;
+  if (host === String(canvasHost || '').trim().toLowerCase()) return true;
+  if (host.endsWith('.canvas-user-content.com')) return true;
+  if (/^instructure-uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  if (/^canvas-[a-z0-9-]*uploads[a-z0-9-]*\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(host)) return true;
+  return false;
+}
 
 const GOOGLE_SECURETOKEN_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -890,13 +917,14 @@ export default {
       return jsonResponse({ error: 'Endpoint path is not allowlisted.' }, 403, cors);
     }
 
+    const isFileDownload = isCanvasFileDownloadPath(incomingUrl.pathname);
     const targetUrl = `https://${canvasHost}${incomingUrl.pathname}${incomingUrl.search}`;
     const forwardHeaders = new Headers();
     const auth = request.headers.get('Authorization');
     if (auth && auth.startsWith('Bearer ')) {
       forwardHeaders.set('Authorization', auth);
     }
-    forwardHeaders.set('Accept', request.headers.get('Accept') || 'application/json');
+    forwardHeaders.set('Accept', request.headers.get('Accept') || (isFileDownload ? '*/*' : 'application/json'));
     forwardHeaders.set('Cache-Control', 'no-cache, no-store');
     forwardHeaders.set('User-Agent', 'DueToday-Planner/1.0 (+https://b4gu3ttehkhyd-cmd.github.io/duetoday/)');
 
@@ -932,17 +960,32 @@ export default {
         const location = upstream.headers.get('Location') || '';
         try {
           const redirected = new URL(location, targetUrl);
-          if (
+          const redirectHost = redirected.hostname.toLowerCase();
+          const sameHostAllowed =
             redirected.protocol === 'https:' &&
-            redirected.hostname.toLowerCase() === canvasHost &&
+            redirectHost === canvasHost &&
             ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
-            !hasDisallowedQueryToken(redirected.searchParams)
-          ) {
+            !hasDisallowedQueryToken(redirected.searchParams);
+          const signedFileCdnAllowed =
+            isFileDownload &&
+            redirected.protocol === 'https:' &&
+            isAllowedCanvasFileCdnHost(redirectHost, canvasHost) &&
+            !hasDisallowedQueryToken(redirected.searchParams);
+
+          if (sameHostAllowed || signedFileCdnAllowed) {
+            const redirectHeaders = new Headers();
+            redirectHeaders.set('Accept', forwardHeaders.get('Accept') || '*/*');
+            redirectHeaders.set('Cache-Control', 'no-cache, no-store');
+            redirectHeaders.set('User-Agent', forwardHeaders.get('User-Agent') || 'DueToday-Planner/1.0');
+            // Security invariant: NEVER forward Canvas Authorization on file download redirects or cross-host redirects.
+            if (!isFileDownload && redirectHost === canvasHost && forwardHeaders.has('Authorization')) {
+              redirectHeaders.set('Authorization', forwardHeaders.get('Authorization'));
+            }
             const redirectTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
             try {
               upstream = await fetch(redirected.toString(), {
                 method: 'GET',
-                headers: forwardHeaders,
+                headers: redirectHeaders,
                 redirect: 'manual',
                 signal: redirectTimeout.signal,
                 cf: {
@@ -962,7 +1005,15 @@ export default {
       }
 
       const responseHeaders = new Headers(cors);
-      responseHeaders.set('Content-Type', upstream.headers.get('Content-Type') || 'application/json');
+      responseHeaders.set('Content-Type', upstream.headers.get('Content-Type') || (isFileDownload ? 'application/octet-stream' : 'application/json'));
+      const contentLen = upstream.headers.get('Content-Length');
+      if (isFileDownload && contentLen) {
+        responseHeaders.set('Content-Length', contentLen);
+      }
+      const contentDisp = upstream.headers.get('Content-Disposition');
+      if (isFileDownload && contentDisp) {
+        responseHeaders.set('Content-Disposition', contentDisp);
+      }
       responseHeaders.set('Cache-Control', 'private, no-store, no-cache, must-revalidate');
       responseHeaders.set('Pragma', 'no-cache');
       responseHeaders.set('X-Content-Type-Options', 'nosniff');
@@ -984,6 +1035,8 @@ export {
   resetRateLimitsForTest,
   hasDisallowedQueryToken,
   isAllowedCanvasHost,
+  isCanvasFileDownloadPath,
+  isAllowedCanvasFileCdnHost,
   isAllowedFirebaseAppId,
   verifyFirebaseIdToken,
   verifyClientAttestationForAppCheck,

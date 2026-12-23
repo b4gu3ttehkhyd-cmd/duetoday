@@ -318,12 +318,11 @@ export function isWithinThisWeek(dueAtMillis, nowMs = Date.now()) {
 }
 
 export function classifyBucket(dueAtMillis, done, canvasMissing, nowMs = Date.now(), itemOrType = null) {
-  if (dueAtMillis == null) return canvasMissing && !done ? 'OVERDUE' : 'UNDATED';
+  if (dueAtMillis == null) return canvasMissing && !done ? 'OVERDUE' : 'LATER';
   const startToday = startOfDayMillis(nowMs);
   const startTomorrow = addDaysMillis(startToday, 1);
   const startDayAfter = addDaysMillis(startToday, 2);
   const endThisWeek = addDaysMillis(startToday, 7);
-  const endNextWeek = addDaysMillis(startToday, 14);
 
   const itemType = typeof itemOrType === 'string' ? itemOrType : itemOrType?.itemType;
   const isAllDay = typeof itemOrType === 'object' && itemOrType !== null
@@ -340,7 +339,6 @@ export function classifyBucket(dueAtMillis, done, canvasMissing, nowMs = Date.no
   if (dueAtMillis < startTomorrow) return 'TODAY';
   if (dueAtMillis < startDayAfter) return 'TOMORROW';
   if (dueAtMillis < endThisWeek) return 'THIS_WEEK';
-  if (dueAtMillis < endNextWeek) return 'NEXT_WEEK';
   return 'LATER';
 }
 
@@ -348,13 +346,11 @@ export const BUCKET_LABELS = {
   OVERDUE: 'Overdue',
   TODAY: 'Today',
   TOMORROW: 'Tomorrow',
-  THIS_WEEK: 'Later This Week',
-  NEXT_WEEK: 'Next Week',
-  LATER: 'Upcoming Later',
-  UNDATED: 'No Due Date'
+  THIS_WEEK: 'This week',
+  LATER: 'Later'
 };
 
-export const BUCKET_ORDER = ['OVERDUE', 'TODAY', 'TOMORROW', 'THIS_WEEK', 'NEXT_WEEK', 'LATER', 'UNDATED'];
+export const BUCKET_ORDER = ['OVERDUE', 'TODAY', 'TOMORROW', 'THIS_WEEK', 'LATER'];
 
 function toValidEpochMillis(value) {
   if (value == null || value === '') return null;
@@ -372,6 +368,59 @@ export function formatFullDueDateTime(epochMillis, isAllDay = false) {
   if (isAllDay) return `${datePart} • All day`;
   const timePart = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return `${datePart} • ${timePart}`;
+}
+
+export function formatRelativeDueTime(dueAtMillis, isAllDay = false, done = false, nowMs = Date.now()) {
+  const validDue = toValidEpochMillis(dueAtMillis);
+  if (validDue == null) return '';
+  if (done) return '';
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const startToday = startOfDayMillis(safeNow);
+  const startTomorrow = addDaysMillis(startToday, 1);
+  const startDayAfter = addDaysMillis(startToday, 2);
+  const dueDate = new Date(validDue);
+  const timeStr = isAllDay
+    ? ''
+    : dueDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+  const diff = validDue - safeNow;
+  if (isAllDay && validDue >= startToday && validDue < startTomorrow) {
+    return 'due today';
+  }
+  if (diff < 0) {
+    const absMins = Math.max(1, Math.floor(Math.abs(diff) / 60000));
+    if (absMins < 60) return `overdue by ${absMins} min`;
+    const absHours = Math.floor(absMins / 60);
+    if (absHours < 24) return `overdue by ${absHours} ${absHours === 1 ? 'hour' : 'hours'}`;
+    const absDays = Math.floor(absHours / 24);
+    return `overdue by ${absDays} ${absDays === 1 ? 'day' : 'days'}`;
+  }
+  if (validDue >= startTomorrow && validDue < startDayAfter) {
+    return timeStr ? `due tomorrow ${timeStr}` : 'due tomorrow';
+  }
+  const mins = Math.max(1, Math.floor(diff / 60000));
+  if (mins < 60) return `due in ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `due in ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  const days = Math.max(1, Math.round((startOfDayMillis(validDue) - startToday) / 86400000));
+  if (days < 7) return timeStr ? `due in ${days} days · ${timeStr}` : `due in ${days} days`;
+  const weeks = Math.round(days / 7);
+  if (days < 28) return `due in ${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+  return `due in ${days} days`;
+}
+
+export function formatDueDateWithRelative(dueAtMillis, isAllDay = false, done = false, nowMs = Date.now()) {
+  const validDue = toValidEpochMillis(dueAtMillis);
+  if (validDue == null) return 'No due date';
+  const d = new Date(validDue);
+  const datePart = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const timePart = isAllDay
+    ? 'All day'
+    : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const rel = formatRelativeDueTime(validDue, isAllDay, done, nowMs);
+  if (!rel) return `${datePart}, ${timePart}`;
+  if (rel.startsWith('due tomorrow')) return `${datePart} · ${rel}`;
+  return `${datePart}, ${timePart} · ${rel}`;
 }
 
 export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.now()) {
@@ -521,6 +570,8 @@ export function countTeacherComments(rawJson) {
 
 export function formatFileSize(bytes) {
   if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   const mb = bytes / (1024 * 1024);
   return `${mb.toFixed(1)} MB`;
 }

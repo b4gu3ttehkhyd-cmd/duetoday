@@ -24,7 +24,11 @@ export function renderCanvasConnectModal({
   const hasSavedToken = Boolean(connection?.accessToken);
   let busy = false;
   let sessionOnly = Boolean(connection?.sessionOnly);
-  let helpExpanded = false;
+  let guidedMode = !hasSavedToken;
+  let stepIndex = 0; // 0: Open Canvas, 1: Approved Integrations, 2: Generate Token, 3: Paste & Connect
+  let lastDirection = 'next';
+  let showHostEditor = false;
+  const TOTAL_STEPS = 4;
 
   const errorBox = el('div', {
     id: 'canvas-connect-error',
@@ -78,7 +82,7 @@ export function renderCanvasConnectModal({
     'aria-describedby': 'canvas-token-hint',
     placeholder: hasSavedToken
       ? 'Token saved on this device — paste a new token to replace'
-      : 'Paste your Canvas Access Token',
+      : 'Paste your Canvas Access Token here',
     value: ''
   });
 
@@ -102,7 +106,7 @@ export function renderCanvasConnectModal({
       style: { width: '100%', justifyContent: 'center' }
     },
     icon('external', 15),
-    'Open Canvas Settings to Create Token'
+    'Open Canvas Settings'
   );
 
   hostInput.addEventListener('input', () => {
@@ -111,32 +115,24 @@ export function renderCanvasConnectModal({
   });
   tokenInput.addEventListener('input', () => tokenInput.removeAttribute('aria-invalid'));
 
-  const tokenPane = el(
-    'div',
-    { className: 'stack-md' },
-    el(
-      'p',
-      { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-      'Once connected with your read-only Canvas access token, DueToday automatically refreshes your Canvas courses, grades, announcements, and deadlines — keeping your token strictly on this device.'
-    ),
+  const privacyNoteCard = () =>
     el(
       'div',
-      { className: 'field' },
-      el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL (required)'),
-      hostInput
-    ),
-    el(
-      'div',
-      { className: 'field' },
-      el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token (required)'),
-      tokenInput,
-      openCanvasSettingsLink,
+      { className: 'card-subtle', style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+      el('span', { style: { flexShrink: '0', marginTop: '1px', color: 'var(--tertiary)' } }, icon('shield', 18)),
       el(
-        'span',
-        { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
-        'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Read-only sync; stays on this device only and can be revoked anytime in Canvas Settings.'
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '13px' } }, 'Stays on this device only'),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '12.5px', lineHeight: '1.45' } },
+          'Your Canvas access token stays on your device and is never uploaded to our servers or stored in Firestore.'
+        )
       )
-    ),
+    );
+
+  const sharedComputerRow = () =>
     el(
       'label',
       {
@@ -147,58 +143,17 @@ export function renderCanvasConnectModal({
       el(
         'div',
         { className: 'stack-sm', style: { gap: '2px' } },
-        el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (optional — forget token when tab closes)'),
+        el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (forget token when tab closes)'),
         el(
           'span',
           { className: 'muted', style: { fontSize: '12px' } },
-          'Your token stays on this device only, is never stored in our cloud database, and is automatically wiped when you sign out.'
+          'Automatically wipes your token when you close this tab or sign out.'
         )
       )
-    ),
-    el(
-      'div',
-      { className: 'card-subtle', style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
-      icon('shield', 18),
-      el(
-        'div',
-        { className: 'stack-sm', style: { gap: '2px' } },
-        el('strong', { style: { fontSize: '13px' } }, 'Protected Read-Only Sync'),
-        el(
-          'span',
-          { className: 'muted', style: { fontSize: '12px' } },
-          'Requests route strictly through DueToday’s verified read-only proxy (GET only, no caching, no token logging, and never stored in Firestore).'
-        )
-      )
-    )
-  );
-
-  const helpContent = el(
-    'div',
-    { className: 'card-subtle stack-sm', style: { display: 'none', fontSize: '12.5px', lineHeight: '1.5' } },
-    el('strong', {}, 'How to get your Canvas access token'),
-    el('span', { className: 'muted' }, '1. Sign in to Canvas on your school portal (e.g. hkaa.instructure.com).'),
-    el('span', { className: 'muted' }, '2. Open Account → Settings → Approved Integrations → + New Access Token.'),
-    el('span', { className: 'muted' }, '3. Name it DueToday, tap Generate Token, then copy and paste it above.')
-  );
-  const helpToggleBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'btn btn-ghost btn-sm',
-      style: { justifyContent: 'space-between', width: '100%' },
-      onClick: () => {
-        helpExpanded = !helpExpanded;
-        helpContent.style.display = helpExpanded ? 'flex' : 'none';
-        helpToggleBtn.setAttribute('aria-expanded', String(helpExpanded));
-      }
-    },
-    el('span', { className: 'row-gap', style: { gap: '6px' } }, icon('info', 15), 'How to get your Canvas access token'),
-    icon('arrowRight', 14)
-  );
-  helpToggleBtn.setAttribute('aria-expanded', 'false');
+    );
 
   const resetSaveBtn = () => {
-    saveBtn.replaceChildren(icon('refresh', 16), 'Connect & Auto-Sync');
+    saveBtn.replaceChildren(icon('refresh', 16), 'Connect & Sync');
   };
 
   const saveBtn = el(
@@ -247,8 +202,324 @@ export function renderCanvasConnectModal({
       }
     },
     icon('refresh', 16),
-    'Connect & Auto-Sync'
+    'Connect & Sync'
   );
+
+  const headerTitle = el('h2', { className: 'heading-md' }, 'Connect Canvas');
+  const progressHost = el('div', { className: 'canvas-guide-progress' });
+  const bodyHost = el('div', { className: 'stack-md' });
+  const footerHost = el('div', { className: 'row-between', style: { width: '100%', flexWrap: 'wrap', gap: '8px', marginTop: '4px' } });
+
+  function goToStep(nextStep) {
+    const clamped = Math.max(0, Math.min(TOTAL_STEPS - 1, nextStep));
+    if (clamped === stepIndex && guidedMode) return;
+    lastDirection = clamped >= stepIndex ? 'next' : 'prev';
+    stepIndex = clamped;
+    guidedMode = true;
+    clearError();
+    renderView();
+  }
+
+  function renderGuidedStepBody() {
+    const animClass = lastDirection === 'prev' ? ' is-step-prev' : ' is-step-next';
+    const currentHost = normalizeCanvasHost(hostInput.value.trim() || DEFAULT_CANVAS_HOST) || DEFAULT_CANVAS_HOST;
+
+    if (stepIndex === 0) {
+      return el(
+        'div',
+        { className: `stack-md canvas-guide-step-panel${animClass}` },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '4px' } },
+          el('span', { className: 'eyebrow' }, 'STEP 1 OF 4'),
+          el('h3', { className: 'heading-md' }, 'Open your Canvas Settings'),
+          el(
+            'p',
+            { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+            'Tap the button below to open Canvas in a new tab, or go to Account → Settings in Canvas.'
+          )
+        ),
+        el(
+          'div',
+          { className: 'card-subtle stack-sm canvas-guide-callout', style: { gap: '10px' } },
+          el('div', { className: 'canvas-path-chip mono' }, `${currentHost} → Account → Settings`),
+          openCanvasSettingsLink,
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              style: { alignSelf: 'flex-start' },
+              onClick: () => {
+                showHostEditor = !showHostEditor;
+                renderView();
+              }
+            },
+            showHostEditor ? 'Hide school Canvas URL' : 'Use a different Canvas URL'
+          ),
+          showHostEditor
+            ? el(
+                'div',
+                { className: 'field' },
+                el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL'),
+                hostInput
+              )
+            : null
+        ),
+        privacyNoteCard()
+      );
+    }
+
+    if (stepIndex === 1) {
+      return el(
+        'div',
+        { className: `stack-md canvas-guide-step-panel${animClass}` },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '4px' } },
+          el('span', { className: 'eyebrow' }, 'STEP 2 OF 4'),
+          el('h3', { className: 'heading-md' }, 'Tap "+ New Access Token"'),
+          el(
+            'p',
+            { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+            'On the Canvas Settings page, scroll down to the Approved Integrations section and tap the "+ New Access Token" button.'
+          )
+        ),
+        el(
+          'div',
+          { className: 'card-subtle stack-sm canvas-guide-callout', style: { gap: '8px' } },
+          el('strong', { style: { fontSize: '13.5px' } }, 'Where to look in Canvas'),
+          el('div', { className: 'canvas-path-chip mono' }, 'Account → Settings → Approved Integrations → + New Access Token'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '12.5px', lineHeight: '1.45' } },
+            'On a phone, tap the menu button at the top left of Canvas, then tap Account → Settings.'
+          )
+        ),
+        privacyNoteCard()
+      );
+    }
+
+    if (stepIndex === 2) {
+      return el(
+        'div',
+        { className: `stack-md canvas-guide-step-panel${animClass}` },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '4px' } },
+          el('span', { className: 'eyebrow' }, 'STEP 3 OF 4'),
+          el('h3', { className: 'heading-md' }, 'Create & copy your token'),
+          el(
+            'p',
+            { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+            'In the popup inside Canvas, type "DueToday" for Purpose, leave the expiration date blank (or pick the end of the term), tap Generate Token, and copy the long code shown.'
+          )
+        ),
+        el(
+          'div',
+          { className: 'card-subtle stack-sm canvas-guide-callout', style: { gap: '8px' } },
+          el('div', { className: 'row-gap', style: { gap: '8px' } }, el('span', { className: 'badge badge-primary mono' }, '1'), el('span', { style: { fontSize: '13px' } }, 'Purpose: DueToday')),
+          el('div', { className: 'row-gap', style: { gap: '8px' } }, el('span', { className: 'badge badge-primary mono' }, '2'), el('span', { style: { fontSize: '13px' } }, 'Tap Generate Token')),
+          el('div', { className: 'row-gap', style: { gap: '8px' } }, el('span', { className: 'badge badge-primary mono' }, '3'), el('span', { style: { fontSize: '13px' } }, 'Copy the token before closing Canvas'))
+        ),
+        privacyNoteCard()
+      );
+    }
+
+    return el(
+      'div',
+      { className: `stack-md canvas-guide-step-panel${animClass}` },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '4px' } },
+        el('span', { className: 'eyebrow' }, 'STEP 4 OF 4'),
+        el('h3', { className: 'heading-md' }, 'Paste your token to connect'),
+        el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+          'Paste the token you copied from Canvas below. DueToday only reads your classes, deadlines, grades, and files—it never changes anything in Canvas.'
+        )
+      ),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token'),
+        tokenInput,
+        el(
+          'span',
+          { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
+          'Your token stays on this device and is never uploaded.'
+        )
+      ),
+      sharedComputerRow(),
+      privacyNoteCard()
+    );
+  }
+
+  function renderQuickManageBody() {
+    return el(
+      'div',
+      { className: 'stack-md canvas-guide-step-panel is-step-next' },
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+        'Your Canvas read-only connection is active on this device. Replace your token below anytime or open the step-by-step guide.'
+      ),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL (required)'),
+        hostInput
+      ),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token'),
+        tokenInput,
+        openCanvasSettingsLink,
+        el(
+          'span',
+          { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
+          'Your token stays on this device and is never uploaded.'
+        )
+      ),
+      sharedComputerRow(),
+      privacyNoteCard(),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm',
+          style: { alignSelf: 'flex-start' },
+          onClick: () => {
+            stepIndex = 0;
+            lastDirection = 'next';
+            guidedMode = true;
+            renderView();
+          }
+        },
+        icon('info', 15),
+        'Show step-by-step token guide'
+      )
+    );
+  }
+
+  function renderView() {
+    headerTitle.textContent = guidedMode ? 'Connect Canvas' : 'Canvas Connection';
+
+    if (guidedMode) {
+      progressHost.style.display = 'flex';
+      progressHost.replaceChildren(
+        ...Array.from({ length: TOTAL_STEPS }, (_, idx) =>
+          el('button', {
+            type: 'button',
+            className: `canvas-guide-dot${idx === stepIndex ? ' active' : idx < stepIndex ? ' done' : ''}`,
+            'aria-label': `Go to step ${idx + 1} of ${TOTAL_STEPS}`,
+            'aria-current': idx === stepIndex ? 'step' : null,
+            onClick: () => goToStep(idx)
+          })
+        )
+      );
+
+      bodyHost.replaceChildren(errorBox, renderGuidedStepBody());
+
+      const leftGroup = el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        stepIndex > 0
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: () => goToStep(stepIndex - 1)
+              },
+              icon('arrowLeft', 15),
+              'Back'
+            )
+          : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            onClick: () => {
+              onClose();
+            }
+          },
+          'Skip'
+        )
+      );
+
+      const rightGroup =
+        stepIndex < TOTAL_STEPS - 1
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => goToStep(stepIndex + 1)
+              },
+              stepIndex === 2 ? 'I copied my token' : 'Next',
+              icon('arrowRight', 15)
+            )
+          : saveBtn;
+
+      footerHost.replaceChildren(leftGroup, rightGroup);
+
+      if (stepIndex === TOTAL_STEPS - 1) {
+        requestAnimationFrame(() => tokenInput.focus());
+      }
+    } else {
+      progressHost.style.display = 'none';
+      progressHost.replaceChildren();
+      bodyHost.replaceChildren(
+        errorBox,
+        renderQuickManageBody(),
+        typeof onSkipToClasses === 'function'
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                style: { alignSelf: 'flex-start' },
+                onClick: () => {
+                  onClose();
+                  onSkipToClasses();
+                }
+              },
+              icon('classes', 15),
+              'Set up class schedule first'
+            )
+          : null
+      );
+
+      footerHost.replaceChildren(
+        connection && connection.accessToken
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-danger-outline btn-sm',
+                onClick: () => {
+                  onDisconnect();
+                  onClose();
+                }
+              },
+              'Disconnect'
+            )
+          : el('span', {}),
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px' } },
+          el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+          saveBtn
+        )
+      );
+    }
+  }
+
+  renderView();
 
   const backdrop = el(
     'div',
@@ -267,58 +538,16 @@ export function renderCanvasConnectModal({
       el(
         'div',
         { className: 'row-between' },
-        el('h2', { className: 'heading-md' }, 'Connect Canvas'),
+        headerTitle,
         el(
           'button',
           { type: 'button', className: 'icon-btn', 'aria-label': 'Close modal', onClick: onClose },
           icon('close', 20)
         )
       ),
-      el(
-        'div',
-        { className: 'stack-md' },
-        errorBox,
-        tokenPane,
-        helpToggleBtn,
-        helpContent,
-        typeof onSkipToClasses === 'function'
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-ghost btn-sm',
-                style: { alignSelf: 'flex-start' },
-                onClick: () => {
-                  onClose();
-                  onSkipToClasses();
-                }
-              },
-              icon('classes', 15),
-              'Set up class schedule first'
-            )
-          : null
-      ),
-      el(
-        'div',
-        { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
-        connection && connection.accessToken
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-danger-outline btn-sm',
-                style: { marginRight: 'auto' },
-                onClick: () => {
-                  onDisconnect();
-                  onClose();
-                }
-              },
-              'Disconnect'
-            )
-          : null,
-        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
-        saveBtn
-      )
+      progressHost,
+      bodyHost,
+      footerHost
     )
   );
 
