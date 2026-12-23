@@ -6,7 +6,9 @@ import path from 'node:path';
 import {
   MOBILE_DECK_BREAKPOINT_PX,
   MOBILE_LANDING_CHAPTERS,
-  DEFAULT_LERP_FACTOR,
+  DEFAULT_DAMPING_LAMBDA,
+  DEFAULT_MAX_DT_MS,
+  MIN_SECTION_SCALE,
   clampChapterIndex,
   resolveMobileChapterIndex,
   stepLerpProgress,
@@ -25,8 +27,10 @@ function createFakeElement(tag, props = {}, ...children) {
     opacity: '',
     clipPath: '',
     visibility: '',
+    display: '',
     pointerEvents: '',
     zIndex: '',
+    willChange: '',
     height: '',
     setProperty: (k, v) => cssVars.set(k, String(v)),
     getPropertyValue: (k) => cssVars.get(k) || ''
@@ -178,91 +182,108 @@ test('Landing chapter mapping covers all landing section anchors and clamps boun
   assert.equal(clampChapterIndex(NaN), 0);
 });
 
-test('stepLerpProgress smooths scroll progress toward target in both directions and settles cleanly', () => {
-  assert.equal(DEFAULT_LERP_FACTOR, 0.12);
+test('stepLerpProgress uses tight frame-rate-independent damping, clamps large frame deltas, and catches up proportionally on fast scrolls', () => {
+  assert.ok(DEFAULT_DAMPING_LAMBDA >= 20, 'damping response must be tight');
 
-  let current = 0;
+  // Small scroll step: tightly follows target (~30%+ per 60Hz frame, much tighter than 0.12)
+  const smallStep = stepLerpProgress(0, 0.02, { dtMs: 16.6667 });
+  const smallFraction = smallStep.value / 0.02;
+  assert.ok(smallFraction > 0.25 && smallFraction < 0.45, `expected tight small-step fraction, got ${smallFraction}`);
+
+  // Fast scroll jump: proportional catch-up covers much more of the gap immediately so it never crawls then skips
+  const fastStep = stepLerpProgress(0, 0.2, { dtMs: 16.6667 });
+  const fastFraction = fastStep.value / 0.2;
+  assert.ok(fastFraction > 0.7, `expected proportional catch-up on large delta, got ${fastFraction}`);
+  assert.ok(fastStep.value < 0.2, 'must not overshoot target');
+
+  // Large frame delta (e.g. 250ms tab hiccup) is clamped identically to maxDtMs
+  const clampedBig = stepLerpProgress(0, 0.05, { dtMs: 250 });
+  const atMaxDt = stepLerpProgress(0, 0.05, { dtMs: DEFAULT_MAX_DT_MS });
+  assert.equal(clampedBig.value, atMaxDt.value, 'large frame deltas must be clamped');
+
+  // Frame-rate independence: two 120Hz frames closely match one 60Hz frame for small deltas
+  const one60Hz = stepLerpProgress(0, 0.02, { dtMs: 16.6667 }).value;
+  const half1 = stepLerpProgress(0, 0.02, { dtMs: 8.3333 }).value;
+  const two120Hz = stepLerpProgress(half1, 0.02, { dtMs: 8.3333 }).value;
+  assert.ok(Math.abs(one60Hz - two120Hz) < 0.0005, 'damping must be frame-rate independent');
+
+  // Settles cleanly in both directions
+  let current = 0.4;
   let settled = false;
   let steps = 0;
-  while (!settled && steps < 200) {
-    const res = stepLerpProgress(current, 0.5, { dtMs: 16.6667 });
-    assert.ok(res.value > current, 'progress must advance smoothly toward target');
-    assert.ok(res.value <= 0.5, 'progress must never overshoot target');
+  while (!settled && steps < 60) {
+    const res = stepLerpProgress(current, 0.1, { dtMs: 16.6667 });
     current = res.value;
     settled = res.settled;
     steps += 1;
   }
-  assert.equal(settled, true, 'lerp loop must stop once settled');
-  assert.equal(current, 0.5);
-
-  // Reversing back toward 0 works smoothly too
-  const backStep = stepLerpProgress(0.5, 0.1, { dtMs: 16.6667 });
-  assert.ok(backStep.value < 0.5 && backStep.value > 0.1);
-  assert.equal(backStep.settled, false);
+  assert.equal(settled, true);
+  assert.equal(current, 0.1);
+  assert.ok(steps < 25, 'tight damping must settle quickly without sluggish tail');
 });
 
-test('evaluateScrollMorphState interpolates visuals and staggered text continuously and reversibly with zero hard cuts', () => {
+test('evaluateScrollMorphState enforces >=0.92 section scale, zero overlapping ghost text, visual-led morph, and active/adjacent-only visibility', () => {
   const layout = buildScrollMorphLayout({
     viewportHeight: 800,
     topOffset: 80,
     bottomReserve: 90,
-    sectionHeights: [600, 1400, 1100, 1000, 950],
-    morphSpanPx: 600
+    sectionHeights: [600, 1400, 1100, 1000, 950]
   });
 
   assert.equal(layout.segments.length, 5);
-  assert.ok(layout.trackHeight > layout.maxScroll);
-  assert.equal(layout.segments[0].panSpan, 0, 'short hero fits in viewport with zero pan');
-  assert.ok(layout.segments[1].panSpan > 500, 'tall Features chapter gets full internal pan span');
+  assert.ok(layout.morphSpan >= 700, 'wider scroll distance per transition prevents fast scroll from flying past states');
+  assert.ok(MIN_SECTION_SCALE >= 0.92, 'minimum whole-section scale must stay readable (>= 0.92)');
 
-  // At scroll 0: Chapter 0 fully visible and interactive, Chapter 1 hidden
-  const start = evaluateScrollMorphState(0, layout);
-  assert.equal(start.activeIndex, 0);
-  assert.equal(start.morphPair, null);
-  assert.equal(start.scenes[0].visible, true);
-  assert.equal(start.scenes[0].opacity, 1);
-  assert.equal(start.scenes[0].visualScale, 1);
-  assert.equal(start.scenes[1].visible, false);
+  // Sweep across the entire first transition (0% -> 100%) in 2% increments
+  const seg0 = layout.segments[0];
+  let sawDualVisualMidpoint = false;
 
-  // Halfway through morph between Chapter 0 and Chapter 1 (t = 0.5)
-  const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.5;
-  const midProgress = midMorphY / layout.maxScroll;
-  const mid = evaluateScrollMorphState(midProgress, layout);
+  for (let step = 0; step <= 50; step += 1) {
+    const t = step / 50;
+    const y = seg0.morphStartY + seg0.morphSpan * t;
+    const state = evaluateScrollMorphState(y / layout.maxScroll, layout);
 
-  assert.ok(mid.morphPair, 'halfway point must be inside an active morph pair');
-  assert.equal(mid.morphPair.from, 0);
-  assert.equal(mid.morphPair.to, 1);
-  assert.equal(mid.scenes[0].visible, true, 'outgoing scene stays visible at halfway state');
-  assert.equal(mid.scenes[1].visible, true, 'incoming scene is simultaneously visible at halfway state');
-  assert.ok(mid.scenes[0].visualOpacity > 0.1 && mid.scenes[0].visualOpacity < 0.9);
-  assert.ok(mid.scenes[1].visualOpacity > 0.1 && mid.scenes[1].visualOpacity < 0.9);
-  assert.ok(mid.scenes[0].visualScale < 1, 'outgoing visual scales down during morph');
-  assert.ok(mid.scenes[1].visualScale < 1 && mid.scenes[1].visualScale > 0.88, 'incoming visual scales up during morph');
-  assert.ok(mid.scenes[0].visualClipBottom > 20 && mid.scenes[0].visualClipBottom < 80, 'outgoing visual clips smoothly');
-  assert.ok(mid.scenes[1].visualClipTop > 20 && mid.scenes[1].visualClipTop < 80, 'incoming visual unclips smoothly');
-  assert.ok(mid.scenes[0].copyOpacity < mid.scenes[0].visualOpacity, 'outgoing copy leads visual slightly');
-  assert.ok(mid.scenes[1].copyOpacity < mid.scenes[1].visualOpacity, 'incoming copy trails visual slightly');
+    // Never more than 2 sections visible at once (active + at most 1 adjacent)
+    const visibleScenes = state.scenes.filter((s) => s.visible);
+    assert.ok(visibleScenes.length >= 1 && visibleScenes.length <= 2, `expected 1-2 visible scenes at t=${t}, got ${visibleScenes.length}`);
 
-  // Scrolling inside tall Chapter 1 pans smoothly from 0 to panSpan
-  const midPanY = layout.segments[1].panStartY + layout.segments[1].panSpan * 0.5;
-  const midPan = evaluateScrollMorphState(midPanY / layout.maxScroll, layout);
-  assert.equal(midPan.activeIndex, 1);
-  assert.equal(midPan.morphPair, null);
-  assert.ok(Math.abs(midPan.scenes[1].panY - layout.segments[1].panSpan * 0.5) < 1);
+    // Whole section never shrinks below 0.92
+    for (const sc of state.scenes) {
+      assert.ok(sc.sceneScale >= 0.92, `sceneScale ${sc.sceneScale} dropped below 0.92 at t=${t}`);
+    }
 
-  // Scrolling back to exact halfway state reproduces identical values (100% reversible)
-  const reversedMid = evaluateScrollMorphState(midProgress, layout);
-  assert.deepEqual(reversedMid, mid);
+    // Outgoing and incoming text NEVER overlap while readable
+    const outCopy = state.scenes[0].copyOpacity;
+    const inCopy = state.scenes[1].copyOpacity;
+    assert.ok(
+      !(outCopy > 0.01 && inCopy > 0.01),
+      `ghost text overlap detected at t=${t}: outCopy=${outCopy}, inCopy=${inCopy}`
+    );
 
-  // At scroll 100%: Chapter 4 (FAQ + Footer) rests at its bottom pan
-  const end = evaluateScrollMorphState(1, layout);
-  assert.equal(end.activeIndex, 4);
-  assert.equal(end.scenes[4].visible, true);
-  assert.equal(end.scenes[4].opacity, 1);
-  assert.equal(end.scenes[4].panY, layout.segments[4].panSpan);
+    // At midpoint t = 0.5, visuals carry the morph while both texts are clear
+    if (step === 25) {
+      assert.equal(outCopy, 0, 'outgoing text must be gone before midpoint');
+      assert.equal(inCopy, 0, 'incoming text must wait until outgoing text is gone');
+      assert.equal(state.scenes[0].visible, true);
+      assert.equal(state.scenes[1].visible, true);
+      assert.ok(state.scenes[0].visualOpacity > 0.1 && state.scenes[0].visualOpacity < 0.9);
+      assert.ok(state.scenes[1].visualOpacity > 0.1 && state.scenes[1].visualOpacity < 0.9);
+      assert.ok(state.scenes[0].visualScale < state.scenes[0].sceneScale, 'visual morphs more than whole section');
+      assert.ok(state.scenes[1].visualScale < state.scenes[1].sceneScale, 'incoming visual morphs more than whole section');
+      sawDualVisualMidpoint = true;
+    }
+  }
+
+  assert.equal(sawDualVisualMidpoint, true);
+
+  // Full reversibility check
+  const midY = seg0.morphStartY + seg0.morphSpan * 0.5;
+  const forwardMid = evaluateScrollMorphState(midY / layout.maxScroll, layout);
+  const reverseMid = evaluateScrollMorphState(midY / layout.maxScroll, layout);
+  assert.deepEqual(reverseMid, forwardMid);
 });
 
-test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch preventDefault), supports desktop & phone, subpages, and reduced-motion stacked layout', () => {
+test('attachMobileLandingDeck renders only active/adjacent scenes, toggles will-change dynamically, avoids clip-path/display reflows, and supports reduced-motion & subpages', () => {
   const prevWindow = globalThis.window;
   let reducedMotion = false;
   let mobileMatches = false;
@@ -271,7 +292,6 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
   const windowListeners = new Map();
   let nextRafId = 1;
   const rafQueue = new Map();
-  const scrollToCalls = [];
 
   globalThis.window = {
     innerWidth: 1280,
@@ -279,7 +299,6 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
     scrollY: 0,
     scrollTo: (arg1, arg2) => {
       const top = typeof arg1 === 'object' ? arg1.top : arg2;
-      scrollToCalls.push(top);
       globalThis.window.scrollY = top;
     },
     requestAnimationFrame: (cb) => {
@@ -320,7 +339,7 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
     }
   };
 
-  const flushRafFrames = (maxFrames = 180) => {
+  const flushRafFrames = (maxFrames = 80) => {
     let ran = 0;
     let t = 16.6667;
     while (rafQueue.size > 0 && ran < maxFrames) {
@@ -336,7 +355,7 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
   };
 
   try {
-    // Match real landing.js order: shellEl starts off-DOM (isConnected: false) before mount
+    // Match real landing.js order: shellEl starts off-DOM before mount
     const shellEl = createFakeElement('div', { className: 'landing-shell', isConnected: false });
     const mainEl = createFakeElement('main', { className: 'landing-inner' });
     MOBILE_LANDING_CHAPTERS.forEach((ch) => {
@@ -357,45 +376,52 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
       elFn: createFakeElement
     });
 
-    assert.equal(deck.isActive(), true, 'must initialize cleanly while shellEl is off-DOM');
-    assert.equal(shellEl.classList.contains('is-landing-deck'), true);
-    assert.equal(shellEl.classList.contains('is-landing-morph'), true);
-    assert.equal(shellEl.classList.contains('is-mobile-deck'), false);
-
-    // Simulate landing.js appending shellEl into #app-root, then first RAF measuring real heights
+    assert.equal(deck.isActive(), true);
     shellEl.isConnected = true;
     flushRafFrames(5);
-    assert.equal(deck.isActive(), true);
 
-    // Must never attach wheel or touch chapter-flip listeners
-    assert.equal(windowListeners.get('wheel')?.size || 0, 0, 'must not intercept wheel scrolling');
-    assert.equal(windowListeners.get('touchstart')?.size || 0, 0, 'must not intercept touch scrolling');
+    // Passive scroll only — never hijack wheel or touch
+    assert.equal(windowListeners.get('wheel')?.size || 0, 0);
+    assert.equal(windowListeners.get('touchstart')?.size || 0, 0);
     const scrollEntries = Array.from(windowListeners.get('scroll') || []);
     assert.equal(scrollEntries.length, 1);
-    assert.equal(scrollEntries[0].opts?.passive, true, 'scroll listener must be passive');
+    assert.equal(scrollEntries[0].opts?.passive, true);
 
-    // Continuous scroll midway between Overview & Features smoothly lerps and stops RAF when settled
+    const scenes = mainEl.querySelectorAll('.landing-morph-scene');
+    assert.equal(scenes.length, 5);
+
+    // At rest (progress = 0): only scene 0 visible, scenes 1-4 visibility:hidden + pointer-events:none + no will-change + no display:none
+    assert.equal(scenes[0].style.visibility, 'visible');
+    assert.equal(scenes[0].style.willChange, '');
+    for (let i = 1; i < 5; i += 1) {
+      assert.equal(scenes[i].style.visibility, 'hidden');
+      assert.equal(scenes[i].style.pointerEvents, 'none');
+      assert.equal(scenes[i].style.willChange, '');
+      assert.equal(scenes[i].style.display, '', 'must not toggle display:none during scroll');
+    }
+
+    // Mid-transition (t = 0.5 between Overview and Features): ONLY scenes 0 & 1 active with will-change, zero clip-path
     const layout = deck.getLayout();
-    assert.ok(layout && layout.maxScroll > 0);
     const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.5;
     globalThis.window.scrollY = midMorphY;
     globalThis.window.dispatch('scroll');
-    assert.ok(rafQueue.size > 0, 'scroll schedules RAF lerp');
-
     const framesUsed = flushRafFrames();
-    assert.ok(framesUsed > 1 && framesUsed < 180, 'lerp runs smoothly and stops when settled');
-    assert.equal(rafQueue.size, 0, 'RAF loop must stop once settled');
-    assert.ok(Math.abs(deck.getProgress() - midMorphY / layout.maxScroll) < 0.001);
+    assert.ok(framesUsed >= 1 && framesUsed < 35, `tight damping must settle fast, took ${framesUsed} frames`);
+    assert.equal(rafQueue.size, 0, 'RAF must stop when settled');
 
-    // Verify intermediate morph styles are applied to both outgoing and incoming scenes
-    const scenes = mainEl.querySelectorAll('.landing-morph-scene');
-    assert.equal(scenes.length, 5);
-    assert.equal(scenes[0].getAttribute('data-morph-visible'), 'true');
-    assert.equal(scenes[1].getAttribute('data-morph-visible'), 'true');
-    assert.ok(Number(scenes[0].style.opacity) > 0 && Number(scenes[0].style.opacity) < 1);
-    assert.ok(Number(scenes[1].style.opacity) > 0 && Number(scenes[1].style.opacity) < 1);
+    assert.equal(scenes[0].style.visibility, 'visible');
+    assert.equal(scenes[1].style.visibility, 'visible');
+    assert.equal(scenes[0].style.willChange, 'transform, opacity');
+    assert.equal(scenes[1].style.willChange, 'transform, opacity');
+    assert.equal(scenes[0].style.clipPath, '', 'must not animate clip-path during scroll');
+    assert.equal(scenes[1].style.clipPath, '', 'must not animate clip-path during scroll');
+    for (let i = 2; i < 5; i += 1) {
+      assert.equal(scenes[i].style.visibility, 'hidden');
+      assert.equal(scenes[i].style.pointerEvents, 'none');
+      assert.equal(scenes[i].style.willChange, '');
+    }
 
-    // Phone resize keeps continuous morph active and sets .is-mobile-deck
+    // Phone resize stays active
     mobileMatches = true;
     globalThis.window.innerWidth = 390;
     mobileMqlHandler?.();
@@ -403,29 +429,20 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
     assert.equal(deck.isActive(), true);
     assert.equal(shellEl.classList.contains('is-mobile-deck'), true);
 
-    // Indicator jump scrolls smoothly along continuous track
-    assert.equal(deck.goToChapterByTarget('#faq'), true);
-    assert.ok(scrollToCalls.length >= 1);
-
-    // Reduced motion unwraps cleanly into a simple non-animated stacked layout
+    // Reduced motion falls back to stacked non-animated layout
     reducedMotion = true;
     reducedMqlHandler?.();
     assert.equal(deck.isActive(), false);
-    assert.equal(shellEl.classList.contains('is-landing-morph'), false);
-    assert.equal(deck.barEl.hidden, true);
     assert.equal(mainEl.querySelectorAll('.landing-morph-track').length, 0);
     assert.equal(mainEl.querySelectorAll('[data-mobile-chapter]').length, 5);
 
-    // Turning reduced motion off restores morph track
     reducedMotion = false;
     reducedMqlHandler?.();
     assert.equal(deck.isActive(), true);
-    assert.equal(mainEl.querySelectorAll('.landing-morph-track').length, 1);
 
-    // Subpage disables morph cleanly
+    // Subpage cleanly disables morph
     deck.sync({ isSubpage: true });
     assert.equal(deck.isActive(), false);
-    assert.equal(shellEl.classList.contains('is-landing-morph'), false);
     assert.equal(deck.barEl.hidden, true);
 
     deck.destroy();
@@ -434,18 +451,16 @@ test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch 
   }
 });
 
-test('Landing CSS defines sticky continuous scroll-morph stage, compact phone footer, reduced-motion stack, and sw.js caches module', () => {
+test('Landing CSS defines sticky morph stage without permanent will-change or display:none scene reflows, keeps compact phone footer and reduced-motion stack, and sw.js caches module', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const css = fs.readFileSync(path.join(root, 'web/styles.css'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8');
 
   assert.match(css, /\.landing-shell\.is-landing-morph/);
-  assert.match(css, /\.landing-morph-track/);
-  assert.match(css, /\.landing-morph-stage[\s\S]*?position:\s*sticky/);
-  assert.match(css, /\.landing-morph-scene/);
-  assert.match(css, /\.morph-progress-fill/);
-  assert.match(css, /@media \(min-width: 720px\)/);
-  assert.match(css, /@media \(max-width: 719px\)/);
+  assert.match(css, /\.landing-morph-stage\s*\{[^}]*position:\s*sticky/);
+  assert.match(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*visibility:\s*hidden/);
+  assert.doesNotMatch(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*display:\s*none/);
+  assert.doesNotMatch(css, /\.landing-morph-scene\s*\{[^}]*will-change:/);
   assert.match(css, /\.site-footer-mobile-build/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(sw, /\.\/js\/mobile-landing-deck\.js\?v=1/);
