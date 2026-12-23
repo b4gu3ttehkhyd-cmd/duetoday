@@ -6,8 +6,7 @@ import path from 'node:path';
 import {
   MOBILE_DECK_BREAKPOINT_PX,
   MOBILE_LANDING_CHAPTERS,
-  DEFAULT_DAMPING_LAMBDA,
-  DEFAULT_MAX_DT_MS,
+  PRE_PROMOTE_MARGIN_PX,
   MIN_SECTION_SCALE,
   clampChapterIndex,
   resolveMobileChapterIndex,
@@ -182,108 +181,91 @@ test('Landing chapter mapping covers all landing section anchors and clamps boun
   assert.equal(clampChapterIndex(NaN), 0);
 });
 
-test('stepLerpProgress uses tight frame-rate-independent damping, clamps large frame deltas, and catches up proportionally on fast scrolls', () => {
-  assert.ok(DEFAULT_DAMPING_LAMBDA >= 20, 'damping response must be tight');
+test('stepLerpProgress locks directly to native scroll progress with zero lag or pause', () => {
+  const step1 = stepLerpProgress(0, 0.14);
+  assert.equal(step1.value, 0.14);
+  assert.equal(step1.settled, true);
 
-  // Small scroll step: tightly follows target (~30%+ per 60Hz frame, much tighter than 0.12)
-  const smallStep = stepLerpProgress(0, 0.02, { dtMs: 16.6667 });
-  const smallFraction = smallStep.value / 0.02;
-  assert.ok(smallFraction > 0.25 && smallFraction < 0.45, `expected tight small-step fraction, got ${smallFraction}`);
+  const stepBack = stepLerpProgress(0.85, 0.22);
+  assert.equal(stepBack.value, 0.22);
+  assert.equal(stepBack.settled, true);
 
-  // Fast scroll jump: proportional catch-up covers much more of the gap immediately so it never crawls then skips
-  const fastStep = stepLerpProgress(0, 0.2, { dtMs: 16.6667 });
-  const fastFraction = fastStep.value / 0.2;
-  assert.ok(fastFraction > 0.7, `expected proportional catch-up on large delta, got ${fastFraction}`);
-  assert.ok(fastStep.value < 0.2, 'must not overshoot target');
-
-  // Large frame delta (e.g. 250ms tab hiccup) is clamped identically to maxDtMs
-  const clampedBig = stepLerpProgress(0, 0.05, { dtMs: 250 });
-  const atMaxDt = stepLerpProgress(0, 0.05, { dtMs: DEFAULT_MAX_DT_MS });
-  assert.equal(clampedBig.value, atMaxDt.value, 'large frame deltas must be clamped');
-
-  // Frame-rate independence: two 120Hz frames closely match one 60Hz frame for small deltas
-  const one60Hz = stepLerpProgress(0, 0.02, { dtMs: 16.6667 }).value;
-  const half1 = stepLerpProgress(0, 0.02, { dtMs: 8.3333 }).value;
-  const two120Hz = stepLerpProgress(half1, 0.02, { dtMs: 8.3333 }).value;
-  assert.ok(Math.abs(one60Hz - two120Hz) < 0.0005, 'damping must be frame-rate independent');
-
-  // Settles cleanly in both directions
-  let current = 0.4;
-  let settled = false;
-  let steps = 0;
-  while (!settled && steps < 60) {
-    const res = stepLerpProgress(current, 0.1, { dtMs: 16.6667 });
-    current = res.value;
-    settled = res.settled;
-    steps += 1;
-  }
-  assert.equal(settled, true);
-  assert.equal(current, 0.1);
-  assert.ok(steps < 25, 'tight damping must settle quickly without sluggish tail');
+  assert.equal(stepLerpProgress(0.5, 1.4).value, 1);
+  assert.equal(stepLerpProgress(0.5, -0.2).value, 0);
 });
 
-test('evaluateScrollMorphState enforces >=0.92 section scale, zero overlapping ghost text, visual-led morph, and active/adjacent-only visibility', () => {
+test('evaluateScrollMorphState has zero dead zones at transition start/end, keeps scale >=0.92, prevents ghost text overlap, and pre-promotes only active + 1 adjacent scene', () => {
   const layout = buildScrollMorphLayout({
     viewportHeight: 800,
     topOffset: 80,
     bottomReserve: 90,
-    sectionHeights: [600, 1400, 1100, 1000, 950]
+    sectionHeights: [600, 1600, 1200, 1100, 950]
   });
 
   assert.equal(layout.segments.length, 5);
-  assert.ok(layout.morphSpan >= 700, 'wider scroll distance per transition prevents fast scroll from flying past states');
-  assert.ok(MIN_SECTION_SCALE >= 0.92, 'minimum whole-section scale must stay readable (>= 0.92)');
+  assert.equal(layout.segments[0].scrollSpan, 0, 'short hero must have zero dead-zone hold span');
+  assert.equal(layout.segments[0].morphStartY, 0, 'scrolling pixel 1 on short hero immediately begins morph');
+  assert.ok(MIN_SECTION_SCALE >= 0.92, 'whole-section scale must stay readable (>= 0.92)');
 
-  // Sweep across the entire first transition (0% -> 100%) in 2% increments
+  // Zero dead zone at transition start (t = 0.00 -> 0.05) and transition end (t = 0.95 -> 1.00)
   const seg0 = layout.segments[0];
-  let sawDualVisualMidpoint = false;
+  const atStart = evaluateScrollMorphState(seg0.morphStartY / layout.maxScroll, layout);
+  const at5pct = evaluateScrollMorphState((seg0.morphStartY + seg0.morphSpan * 0.05) / layout.maxScroll, layout);
+  assert.ok(Math.abs(at5pct.scenes[0].sceneY - atStart.scenes[0].sceneY) >= 2.5, 'scene must visibly move at start of morph');
+  assert.ok(Math.abs(at5pct.scenes[0].visualY - atStart.scenes[0].visualY) >= 3, 'visual must visibly move at start of morph');
+  assert.ok(at5pct.scenes[0].visualOpacity < 0.95, 'visual opacity must respond immediately at start of morph');
+  assert.ok(at5pct.scenes[0].copyOpacity < 0.9, 'copy must begin exiting immediately at start of morph');
 
+  const at95pct = evaluateScrollMorphState((seg0.morphStartY + seg0.morphSpan * 0.95) / layout.maxScroll, layout);
+  const at100pct = evaluateScrollMorphState(seg0.morphEndY / layout.maxScroll, layout);
+  assert.ok(Math.abs(at100pct.scenes[1].sceneY - at95pct.scenes[1].sceneY) >= 2.5, 'incoming scene must keep moving through end of morph');
+  assert.ok(Math.abs(at100pct.scenes[1].visualY - at95pct.scenes[1].visualY) >= 2.5, 'incoming visual must keep moving through end of morph');
+  assert.ok(at95pct.scenes[1].copyOpacity < 0.95 && at100pct.scenes[1].copyOpacity === 1, 'incoming copy finishes cleanly at morph end');
+
+  // Sweep entire transition: never >2 visible or promoted, scale >= 0.92, zero ghost text overlap
+  let sawDualVisualHandoff = false;
   for (let step = 0; step <= 50; step += 1) {
     const t = step / 50;
     const y = seg0.morphStartY + seg0.morphSpan * t;
     const state = evaluateScrollMorphState(y / layout.maxScroll, layout);
 
-    // Never more than 2 sections visible at once (active + at most 1 adjacent)
     const visibleScenes = state.scenes.filter((s) => s.visible);
-    assert.ok(visibleScenes.length >= 1 && visibleScenes.length <= 2, `expected 1-2 visible scenes at t=${t}, got ${visibleScenes.length}`);
+    const promotedScenes = state.scenes.filter((s) => s.promoted);
+    assert.ok(visibleScenes.length >= 1 && visibleScenes.length <= 2);
+    assert.ok(promotedScenes.length >= 1 && promotedScenes.length <= 2, `only active + adjacent promoted at t=${t}`);
 
-    // Whole section never shrinks below 0.92
     for (const sc of state.scenes) {
-      assert.ok(sc.sceneScale >= 0.92, `sceneScale ${sc.sceneScale} dropped below 0.92 at t=${t}`);
+      assert.ok(sc.sceneScale >= 0.92, `sceneScale ${sc.sceneScale} below 0.92 at t=${t}`);
     }
 
-    // Outgoing and incoming text NEVER overlap while readable
     const outCopy = state.scenes[0].copyOpacity;
     const inCopy = state.scenes[1].copyOpacity;
     assert.ok(
       !(outCopy > 0.01 && inCopy > 0.01),
-      `ghost text overlap detected at t=${t}: outCopy=${outCopy}, inCopy=${inCopy}`
+      `ghost text overlap at t=${t}: outCopy=${outCopy}, inCopy=${inCopy}`
     );
 
-    // At midpoint t = 0.5, visuals carry the morph while both texts are clear
-    if (step === 25) {
-      assert.equal(outCopy, 0, 'outgoing text must be gone before midpoint');
-      assert.equal(inCopy, 0, 'incoming text must wait until outgoing text is gone');
-      assert.equal(state.scenes[0].visible, true);
-      assert.equal(state.scenes[1].visible, true);
-      assert.ok(state.scenes[0].visualOpacity > 0.1 && state.scenes[0].visualOpacity < 0.9);
-      assert.ok(state.scenes[1].visualOpacity > 0.1 && state.scenes[1].visualOpacity < 0.9);
-      assert.ok(state.scenes[0].visualScale < state.scenes[0].sceneScale, 'visual morphs more than whole section');
-      assert.ok(state.scenes[1].visualScale < state.scenes[1].sceneScale, 'incoming visual morphs more than whole section');
-      sawDualVisualMidpoint = true;
+    if (state.scenes[0].visible && state.scenes[1].visible && state.scenes[0].visualOpacity > 0.1 && state.scenes[1].visualOpacity > 0.1) {
+      sawDualVisualHandoff = true;
     }
   }
+  assert.equal(sawDualVisualHandoff, true, 'visuals must smoothly hand off across midpoint');
 
-  assert.equal(sawDualVisualMidpoint, true);
+  // Pre-promotion check inside a tall section (Chapter 1)
+  const seg1 = layout.segments[1];
+  const midPanY = seg1.panStartY + seg1.panSpan * 0.5;
+  const midPan = evaluateScrollMorphState(midPanY / layout.maxScroll, layout);
+  assert.equal(midPan.scenes.filter((s) => s.promoted).length, 1, 'far from boundary: only active scene promoted');
 
-  // Full reversibility check
-  const midY = seg0.morphStartY + seg0.morphSpan * 0.5;
-  const forwardMid = evaluateScrollMorphState(midY / layout.maxScroll, layout);
-  const reverseMid = evaluateScrollMorphState(midY / layout.maxScroll, layout);
-  assert.deepEqual(reverseMid, forwardMid);
+  const nearEndPanY = seg1.panEndY - Math.min(100, PRE_PROMOTE_MARGIN_PX * 0.5);
+  const nearEnd = evaluateScrollMorphState(nearEndPanY / layout.maxScroll, layout);
+  assert.equal(nearEnd.scenes[1].promoted, true);
+  assert.equal(nearEnd.scenes[2].promoted, true, 'adjacent next scene pre-promoted before boundary');
+  assert.equal(nearEnd.scenes[2].visible, false, 'pre-promoted scene stays hidden until transition starts');
+  assert.equal(nearEnd.scenes.filter((s) => s.promoted).length, 2, 'at most 2 scenes promoted');
 });
 
-test('attachMobileLandingDeck renders only active/adjacent scenes, toggles will-change dynamically, avoids clip-path/display reflows, and supports reduced-motion & subpages', () => {
+test('attachMobileLandingDeck follows scroll in 1 frame, uses transform-only scenes, pauses WebGL/backdrop while busy, promotes active+adjacent only, and preserves reduced-motion/subpages', () => {
   const prevWindow = globalThis.window;
   let reducedMotion = false;
   let mobileMatches = false;
@@ -339,23 +321,20 @@ test('attachMobileLandingDeck renders only active/adjacent scenes, toggles will-
     }
   };
 
-  const flushRafFrames = (maxFrames = 80) => {
+  const flushRafFrames = (maxFrames = 10) => {
     let ran = 0;
-    let t = 16.6667;
     while (rafQueue.size > 0 && ran < maxFrames) {
       const entries = Array.from(rafQueue.entries());
       rafQueue.clear();
       for (const [, cb] of entries) {
-        cb(t);
+        cb(16.6667 * (ran + 1));
       }
-      t += 16.6667;
       ran += 1;
     }
     return ran;
   };
 
   try {
-    // Match real landing.js order: shellEl starts off-DOM before mount
     const shellEl = createFakeElement('div', { className: 'landing-shell', isConnected: false });
     const mainEl = createFakeElement('main', { className: 'landing-inner' });
     MOBILE_LANDING_CHAPTERS.forEach((ch) => {
@@ -387,37 +366,41 @@ test('attachMobileLandingDeck renders only active/adjacent scenes, toggles will-
     assert.equal(scrollEntries.length, 1);
     assert.equal(scrollEntries[0].opts?.passive, true);
 
+    const stage = mainEl.querySelectorAll('.landing-morph-stage')[0];
     const scenes = mainEl.querySelectorAll('.landing-morph-scene');
     assert.equal(scenes.length, 5);
 
-    // At rest (progress = 0): only scene 0 visible, scenes 1-4 visibility:hidden + pointer-events:none + no will-change + no display:none
+    // At initial rest (progress = 0): stage is NOT busy, inactive scenes 1-4 skip WebGL (sr-pending), only scene 0 & pre-promoted adjacent scene 1 promoted
+    assert.equal(stage.classList.contains('is-morph-busy'), false);
     assert.equal(scenes[0].style.visibility, 'visible');
-    assert.equal(scenes[0].style.willChange, '');
-    for (let i = 1; i < 5; i += 1) {
-      assert.equal(scenes[i].style.visibility, 'hidden');
-      assert.equal(scenes[i].style.pointerEvents, 'none');
-      assert.equal(scenes[i].style.willChange, '');
-      assert.equal(scenes[i].style.display, '', 'must not toggle display:none during scroll');
-    }
-
-    // Mid-transition (t = 0.5 between Overview and Features): ONLY scenes 0 & 1 active with will-change, zero clip-path
-    const layout = deck.getLayout();
-    const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.5;
-    globalThis.window.scrollY = midMorphY;
-    globalThis.window.dispatch('scroll');
-    const framesUsed = flushRafFrames();
-    assert.ok(framesUsed >= 1 && framesUsed < 35, `tight damping must settle fast, took ${framesUsed} frames`);
-    assert.equal(rafQueue.size, 0, 'RAF must stop when settled');
-
-    assert.equal(scenes[0].style.visibility, 'visible');
-    assert.equal(scenes[1].style.visibility, 'visible');
-    assert.equal(scenes[0].style.willChange, 'transform, opacity');
-    assert.equal(scenes[1].style.willChange, 'transform, opacity');
-    assert.equal(scenes[0].style.clipPath, '', 'must not animate clip-path during scroll');
-    assert.equal(scenes[1].style.clipPath, '', 'must not animate clip-path during scroll');
     for (let i = 2; i < 5; i += 1) {
       assert.equal(scenes[i].style.visibility, 'hidden');
       assert.equal(scenes[i].style.pointerEvents, 'none');
+      assert.equal(scenes[i].style.willChange, '', 'non-adjacent scenes must not be promoted');
+    }
+
+    // Scroll into morph midpoint: progress follows directly in ONE single frame with zero trailing lag
+    const layout = deck.getLayout();
+    const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.42;
+    globalThis.window.scrollY = midMorphY;
+    globalThis.window.dispatch('scroll');
+    const framesUsed = flushRafFrames();
+    assert.equal(framesUsed, 1, 'direct scroll mapping must settle in 1 frame with zero trailing pause');
+    assert.ok(Math.abs(deck.getProgress() - midMorphY / layout.maxScroll) < 0.0001);
+
+    // Stage pauses WebGL & backdrop blur via is-morph-busy + sr-pending during morph
+    assert.equal(stage.classList.contains('is-morph-busy'), true);
+    assert.equal(stage.classList.contains('sr-pending'), true);
+
+    // Full-screen scene containers animate transform only (never opacity or clip-path)
+    assert.equal(scenes[0].style.opacity, '', 'scene container must stay transform-only (no full-screen opacity repaint)');
+    assert.equal(scenes[1].style.opacity, '', 'scene container must stay transform-only (no full-screen opacity repaint)');
+    assert.equal(scenes[0].style.clipPath, '');
+    assert.equal(scenes[1].style.clipPath, '');
+    assert.equal(scenes[0].style.willChange, 'transform');
+    assert.equal(scenes[1].style.willChange, 'transform');
+    for (let i = 2; i < 5; i += 1) {
+      assert.equal(scenes[i].style.visibility, 'hidden');
       assert.equal(scenes[i].style.willChange, '');
     }
 
@@ -451,14 +434,15 @@ test('attachMobileLandingDeck renders only active/adjacent scenes, toggles will-
   }
 });
 
-test('Landing CSS defines sticky morph stage without permanent will-change or display:none scene reflows, keeps compact phone footer and reduced-motion stack, and sw.js caches module', () => {
+test('Landing CSS defines sticky morph stage, busy-mode backdrop bypass, non-reflow hidden scenes, compact phone footer, reduced-motion stack, and sw.js caches module', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const css = fs.readFileSync(path.join(root, 'web/styles.css'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8');
 
   assert.match(css, /\.landing-shell\.is-landing-morph/);
   assert.match(css, /\.landing-morph-stage\s*\{[^}]*position:\s*sticky/);
-  assert.match(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*visibility:\s*hidden/);
+  assert.match(css, /\.landing-morph-stage\.is-morph-busy[\s\S]*?backdrop-filter:\s*none\s*!important/);
+  assert.doesNotMatch(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*visibility:\s*hidden\s*!important/);
   assert.doesNotMatch(css, /\.landing-morph-scene\.sr-pending\s*\{[^}]*display:\s*none/);
   assert.doesNotMatch(css, /\.landing-morph-scene\s*\{[^}]*will-change:/);
   assert.match(css, /\.site-footer-mobile-build/);

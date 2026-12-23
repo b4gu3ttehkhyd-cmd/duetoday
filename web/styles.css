@@ -15532,6 +15532,59 @@ html.swarm-scroll-locked #accessibility-modal-root {
   contain: layout style;
 }
 
+/* Bypass expensive backdrop-filter & WebGL glass tracking during active scroll/morph,
+ * keeping crisp matching light/dark surfaces with zero visual pop until settled. */
+.landing-morph-stage.is-morph-busy :is(
+  [data-lg-surface],
+  .card,
+  .card-subtle,
+  .info-callout,
+  .hero-preview-window,
+  .feature-card,
+  .feature-lead-preview,
+  .showcase-band,
+  .workflow-step,
+  .canvas-step-row,
+  .platform-card,
+  .feedback-placeholder-box,
+  .faq-item,
+  .closing-cta-card,
+  .btn-outline,
+  .btn-secondary,
+  .btn-tonal,
+  .segmented
+) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body:not(.no-webgl) #app-root .landing-morph-stage.is-morph-busy :is(
+  [data-lg-surface],
+  .card,
+  .card-subtle,
+  .info-callout,
+  .feature-card,
+  .feature-lead-preview,
+  .showcase-band,
+  .platform-card,
+  .btn-outline,
+  .btn-secondary,
+  .btn-tonal
+) {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--outline);
+}
+
+body:not(.no-webgl) #app-root .landing-morph-stage.is-morph-busy :is(.btn-primary, .hero-btn-primary) {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.landing-morph-stage.is-morph-busy .hero-card::before {
+  opacity: 0;
+}
+
 .landing-morph-scene {
   position: absolute;
   inset: 0;
@@ -15546,40 +15599,34 @@ html.swarm-scroll-locked #accessibility-modal-root {
   transition: none !important;
 }
 
-.landing-morph-scene.sr-pending {
-  visibility: hidden !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: none;
-}
-
 .landing-morph-sheet {
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 48px;
+  gap: 44px;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 
 .landing-morph-sheet > .landing-section + .landing-section {
-  padding-top: 40px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 24px;
+  border-top: none;
 }
 
-/* Visual anchor & copy layers (will-change toggled dynamically by JS only while transitioning) */
+/* Visual anchor & copy layers (will-change pre-promoted by JS only on active/adjacent scenes) */
 .landing-morph-sheet :is(
   .hero-preview-window,
   .feature-grid,
-  .motion-showcase-stage,
+  .showcase-band,
   .workflow-grid,
-  .canvas-walkthrough-grid,
+  .canvas-steps-grid,
   .platform-grid,
-  .changelog-grid,
+  .proof-grid,
   .faq-list,
-  .closing-cta-card
+  .closing-cta-card,
+  .site-footer
 ) {
   transform-origin: 50% 46%;
   backface-visibility: hidden;
