@@ -248,6 +248,8 @@ function renderCourseResourcePanel({
 }) {
   const mode = coursePanel.mode; // 'pages' | 'files'
   const isClosing = Boolean(coursePanel.closing);
+  const isEntering = Boolean(coursePanel.entering) && !isClosing;
+  const fadeClass = coursePanel.animateContent ? ' search-results-fade' : '';
   const pagesCanvasUrl = buildSafeCourseTabUrl(schoolHost, courseId, 'pages', externalUrl);
   const filesCanvasUrl = buildSafeCourseTabUrl(schoolHost, courseId, 'files', externalUrl);
 
@@ -384,7 +386,7 @@ function renderCourseResourcePanel({
         bodyNodes.push(
           el(
             'section',
-            { className: 'card stack-sm course-page-detail-card search-results-fade', style: { gap: '12px' } },
+            { className: `card stack-sm course-page-detail-card${fadeClass}`, style: { gap: '12px' } },
             el(
               'div',
               { className: 'stack-sm', style: { gap: '4px' } },
@@ -404,7 +406,7 @@ function renderCourseResourcePanel({
           bodyNodes.push(
             el(
               'section',
-              { className: 'card stack-sm search-results-fade', style: { gap: '10px' } },
+              { className: `card stack-sm${fadeClass}`, style: { gap: '10px' } },
               el(
                 'div',
                 { className: 'row-between' },
@@ -439,7 +441,7 @@ function renderCourseResourcePanel({
           bodyNodes.push(
             el(
               'section',
-              { className: 'card stack-sm search-results-fade', style: { gap: '10px' } },
+              { className: `card stack-sm${fadeClass}`, style: { gap: '10px' } },
               el(
                 'div',
                 { className: 'row-gap', style: { gap: '6px' } },
@@ -471,6 +473,47 @@ function renderCourseResourcePanel({
             el('div', { className: 'skeleton-row' }),
             el('div', { className: 'skeleton-row' }),
             el('div', { className: 'skeleton-row' })
+          )
+        );
+      } else if (coursePanel.pagesDisabled) {
+        bodyNodes.push(
+          el(
+            'div',
+            { className: `empty-state${fadeClass}` },
+            el('span', { className: 'empty-state-icon', 'aria-hidden': 'true' }, icon('notes', 22)),
+            el('strong', { className: 'heading-sm' }, "This class doesn't use Pages in Canvas"),
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '13.5px', maxWidth: '360px' } },
+              "Your teacher hasn't turned on Pages for this class. Check the Files tab instead."
+            ),
+            el(
+              'div',
+              { className: 'row-wrap', style: { justifyContent: 'center', gap: '8px', marginTop: '4px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => onSwitchMode?.('files')
+                },
+                icon('paperclip', 15),
+                'Switch to Files'
+              ),
+              isSafeExternalUrl(pagesCanvasUrl)
+                ? el(
+                    'a',
+                    {
+                      href: pagesCanvasUrl,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'btn btn-outline btn-sm'
+                    },
+                    icon('external', 15),
+                    'Open in Canvas'
+                  )
+                : null
+            )
           )
         );
       } else if (coursePanel.pagesError) {
@@ -508,7 +551,7 @@ function renderCourseResourcePanel({
             pagesListHost.replaceChildren(
               el(
                 'div',
-                { className: 'empty-state search-results-fade' },
+                { className: `empty-state${fadeClass}` },
                 el('strong', { className: 'heading-sm' }, q ? `No pages matching "${rawQuery.trim()}"` : 'No course pages found'),
                 el(
                   'span',
@@ -540,7 +583,7 @@ function renderCourseResourcePanel({
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-outline course-page-row search-results-fade',
+                  className: `btn btn-outline course-page-row${fadeClass}`,
                   onClick: () => onOpenPage?.(p)
                 },
                 el('span', { className: 'assignment-link-icon', 'aria-hidden': 'true' }, icon('notes', 17)),
@@ -562,6 +605,7 @@ function renderCourseResourcePanel({
 
         if (allPages.length > 0) {
           const searchInput = el('input', {
+            id: 'course-pages-search-input',
             type: 'search',
             className: 'input',
             placeholder: 'Search course pages…',
@@ -604,6 +648,47 @@ function renderCourseResourcePanel({
           el('div', { className: 'skeleton-row' })
         )
       );
+    } else if (coursePanel.filesDisabled) {
+      bodyNodes.push(
+        el(
+          'div',
+          { className: `empty-state${fadeClass}` },
+          el('span', { className: 'empty-state-icon', 'aria-hidden': 'true' }, icon('paperclip', 22)),
+          el('strong', { className: 'heading-sm' }, "This class doesn't use Files in Canvas"),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px', maxWidth: '360px' } },
+            "Your teacher hasn't turned on Files for this class. Check the Pages tab instead."
+          ),
+          el(
+            'div',
+            { className: 'row-wrap', style: { justifyContent: 'center', gap: '8px', marginTop: '4px' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => onSwitchMode?.('pages')
+              },
+              icon('notes', 15),
+              'Switch to Pages'
+            ),
+            isSafeExternalUrl(filesCanvasUrl)
+              ? el(
+                  'a',
+                  {
+                    href: filesCanvasUrl,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'btn btn-outline btn-sm'
+                  },
+                  icon('external', 15),
+                  'Open in Canvas'
+                )
+              : null
+          )
+        )
+      );
     } else if (coursePanel.filesError) {
       bodyNodes.push(
         el(
@@ -642,7 +727,7 @@ function renderCourseResourcePanel({
           filesListHost.replaceChildren(
             el(
               'div',
-              { className: 'empty-state search-results-fade' },
+              { className: `empty-state${fadeClass}` },
               el('strong', { className: 'heading-sm' }, q ? `No files matching "${rawQuery.trim()}"` : 'No files in this course'),
               el(
                 'span',
@@ -702,14 +787,17 @@ function renderCourseResourcePanel({
   return el(
     'section',
     {
-      className: `course-resource-panel${isClosing ? ' is-closing' : ' is-entering'}`,
+      className: `course-resource-panel${isClosing ? ' is-closing' : isEntering ? ' is-entering' : ''}`,
       role: 'region',
       'aria-label': mode === 'pages' ? `${courseTitle} Course Pages` : `${courseTitle} Course Files`
     },
     panelHeader,
     el(
       'div',
-      { className: 'course-panel-scroll' },
+      {
+        className: 'course-panel-scroll',
+        dataset: { coursePanelKey: `${mode}:${coursePanel.activePageSlug || ''}` }
+      },
       el('div', { className: 'note-detail-content stack-md' }, ...bodyNodes)
     )
   );

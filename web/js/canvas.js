@@ -447,9 +447,13 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery, 
       // Ignore parse error
     }
     if (/firebase|sign in/i.test(detail)) {
-      throw new Error(detail);
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
     }
-    throw new Error('Canvas rejected your Access Token. Double-check your school URL and paste a fresh token from Canvas → Account → Settings → + New Access Token.');
+    const err = new Error('Canvas rejected your Access Token. Double-check your school URL and paste a fresh token from Canvas → Account → Settings → + New Access Token.');
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 403) {
     let rawText = '';
@@ -459,7 +463,9 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery, 
       rawText = '';
     }
     if (/user agent/i.test(rawText)) {
-      throw new Error('Your Cloudflare Worker needs the updated worker.js code (with the User-Agent header). Paste the updated cloudflare-worker/worker.js into Cloudflare and click Deploy.');
+      const err = new Error('Your Cloudflare Worker needs the updated worker.js code (with the User-Agent header). Paste the updated cloudflare-worker/worker.js into Cloudflare and click Deploy.');
+      err.status = res.status;
+      throw err;
     }
     let detail = '';
     try {
@@ -468,7 +474,9 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery, 
     } catch {
       // Non-JSON 403 body
     }
-    throw new Error(detail || 'Canvas returned HTTP 403 (Forbidden). Check your token permissions and Cloudflare Worker deployment.');
+    const err = new Error(detail || 'Canvas returned HTTP 403 (Forbidden). Check your token permissions and Cloudflare Worker deployment.');
+    err.status = res.status;
+    throw err;
   }
   if (!res.ok) {
     let detail = '';
@@ -478,7 +486,9 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery, 
     } catch {
       // Ignore parse failure
     }
-    throw new Error(detail || `Canvas sync failed (HTTP ${res.status}). Check your school URL and try again.`);
+    const err = new Error(detail || `Canvas sync failed (HTTP ${res.status}). Check your school URL and try again.`);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
@@ -1351,6 +1361,7 @@ export async function fetchCoursePages({
   if (!base || !host || !token || !/^\d+$/.test(cid)) {
     return {
       pages: [],
+      disabled: false,
       proxyNeedsUpdate: false,
       error: 'Connect Canvas on this device to browse course Pages, or open this course in Canvas.'
     };
@@ -1375,17 +1386,27 @@ export async function fetchCoursePages({
           ? String(p.html_url).slice(0, 1000)
           : `https://${host}/courses/${encodeURIComponent(cid)}/pages/${encodeURIComponent(String(p.url || p.page_id))}`
       }));
-    return { pages, proxyNeedsUpdate: false, error: '' };
+    return { pages, disabled: false, proxyNeedsUpdate: false, error: '' };
   } catch (err) {
     if (isProxyAllowlistError(err)) {
       return {
         pages: [],
+        disabled: false,
         proxyNeedsUpdate: true,
         error: 'Browsing course Pages requires updating the Cloudflare Worker proxy. Open this course in Canvas instead.'
       };
     }
+    if (err?.status === 404) {
+      return {
+        pages: [],
+        disabled: true,
+        proxyNeedsUpdate: false,
+        error: ''
+      };
+    }
     return {
       pages: [],
+      disabled: false,
       proxyNeedsUpdate: false,
       error: err?.message || 'Course Pages are unavailable for this class in Canvas. Open in Canvas instead.'
     };
@@ -1537,6 +1558,7 @@ export async function fetchCourseFiles({
   if (!base || !host || !token || !/^\d+$/.test(cid)) {
     return {
       files: [],
+      disabled: false,
       proxyNeedsUpdate: false,
       error: 'Connect Canvas on this device to browse course Files, or open this course in Canvas.'
     };
@@ -1565,17 +1587,27 @@ export async function fetchCourseFiles({
         fetchError: f.locked_for_user ? 'This file is locked in Canvas.' : '',
         sourceLabel: 'Course Files'
       }));
-    return { files, proxyNeedsUpdate: false, error: '' };
+    return { files, disabled: false, proxyNeedsUpdate: false, error: '' };
   } catch (err) {
     if (isProxyAllowlistError(err)) {
       return {
         files: [],
+        disabled: false,
         proxyNeedsUpdate: true,
         error: 'Browsing course Files requires updating the Cloudflare Worker proxy. Open this course in Canvas instead.'
       };
     }
+    if (err?.status === 404) {
+      return {
+        files: [],
+        disabled: true,
+        proxyNeedsUpdate: false,
+        error: ''
+      };
+    }
     return {
       files: [],
+      disabled: false,
       proxyNeedsUpdate: false,
       error: err?.message || 'Course Files are unavailable for this class in Canvas. Open in Canvas instead.'
     };

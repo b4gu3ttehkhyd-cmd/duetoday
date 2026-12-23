@@ -16642,7 +16642,7 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
 @keyframes coursePanelIn {
   from {
     opacity: 0;
-    transform: translate3d(28px, 0, 0);
+    transform: translate3d(20px, 0, 0);
   }
   to {
     opacity: 1;
@@ -16669,24 +16669,33 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
   flex-direction: column;
   background: var(--bg);
   overflow: hidden;
+  isolation: isolate;
+  contain: layout style paint;
+  transform: translate3d(0, 0, 0);
 }
 
 .course-resource-panel.is-entering {
-  animation: coursePanelIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+  animation: coursePanelIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .course-resource-panel.is-closing {
+  will-change: transform, opacity;
   animation: coursePanelOut 0.16s cubic-bezier(0.4, 0, 1, 1) both;
   pointer-events: none;
+}
+
+/* Prevent per-element backdrop-filter repaint flashes while scrolling inside the panel */
+.course-resource-panel :where(.card, .card-subtle, .btn, .icon-btn, .input, .empty-state, .badge, .course-page-row, .assignment-file-row) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .course-panel-header {
   flex-shrink: 0;
   padding: max(12px, env(safe-area-inset-top)) 16px 12px;
   border-bottom: 1px solid var(--border-subtle, var(--outline-variant));
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--bg);
   gap: 10px;
   flex-wrap: wrap;
 }
@@ -16695,7 +16704,10 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  transform: translate3d(0, 0, 0);
   padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
 }
 
