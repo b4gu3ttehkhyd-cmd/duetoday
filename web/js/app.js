@@ -32,7 +32,6 @@ import {
   formatAssignmentGrade,
   formatCountdownBadge,
   formatCourseGrade,
-  formatFullDueDateTime,
   formatHeaderDate,
   formatPoints,
   formatTimeRange,
@@ -139,7 +138,6 @@ import {
   fetchSingleAssignmentSubmission,
   loadCachedCanvasData,
   loadSavedCanvasConnection,
-  normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=56';
@@ -192,12 +190,9 @@ import {
   saveLocalWorkspaceData,
   setLocalWorkspaceSessionActive
 } from './local-store.js?v=1';
-import {
-  createBrowserReminderScheduler,
-  fireBrowserNotification
-} from './reminder-engine.js?v=1';
+import { createBrowserReminderScheduler } from './reminder-engine.js?v=1';
 
-const FALLBACK_WEB_APP_VERSION = 'v159';
+const FALLBACK_WEB_APP_VERSION = 'v175';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -4874,7 +4869,7 @@ function renderClassCard(session, showLiveStatus) {
         'aria-label': `Edit ${classLabel}`,
         onClick: () => openModal({ type: 'class', session })
       },
-      icon('edit', 14),
+      icon('edit', 16),
       el('span', { className: 'class-card-edit-label' }, 'Edit')
     )
   );
@@ -7146,10 +7141,10 @@ function bindViewportMetrics() {
 
   sync();
   if (vv) {
-    vv.addEventListener('resize', sync);
-    vv.addEventListener('scroll', sync);
+    vv.addEventListener('resize', sync, { passive: true });
+    vv.addEventListener('scroll', sync, { passive: true });
   }
-  window.addEventListener('resize', sync);
+  window.addEventListener('resize', sync, { passive: true });
   window.addEventListener('orientationchange', () => {
     sync();
     setTimeout(sync, 120);

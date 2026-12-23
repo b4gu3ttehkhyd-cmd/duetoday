@@ -305,32 +305,56 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v159 / 1.0.196 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic web/android versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v159');
-  assert.equal(webVer.versionNumber, 159);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v159');
+  const webVerMatch = String(webVer.version || '').match(/^v(\d+)$/);
+  assert.ok(webVerMatch, `Expected web-version.json version to match ^v\\d+$, got ${webVer.version}`);
+  assert.ok(
+    Number.isInteger(webVer.versionNumber) && webVer.versionNumber >= 175,
+    `Expected web-version.json versionNumber >= 175, got ${webVer.versionNumber}`
+  );
+  assert.equal(webVer.version, `v${webVer.versionNumber}`);
+  assert.equal(webVer.swCacheName, `duetoday-shell-v${webVer.versionNumber}`);
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v159'/);
+  const swCacheMatch = swJs.match(/CACHE_NAME\s*=\s*'duetoday-shell-v(\d+)'/);
+  assert.ok(swCacheMatch, 'Expected web/sw.js CACHE_NAME to match duetoday-shell-v<N>');
+  const swCacheVersion = Number(swCacheMatch[1]);
+  assert.ok(swCacheVersion >= 175, `Expected web/sw.js CACHE_NAME version >= 175, got ${swCacheVersion}`);
+  assert.ok(
+    swCacheVersion >= webVer.versionNumber,
+    `Expected web/sw.js CACHE_NAME version (${swCacheVersion}) >= web-version.json (${webVer.versionNumber})`
+  );
   assert.match(swJs, /rubber-band\.js/);
-  assert.match(swJs, /\.\/js\/scroll-reveal\.js\?v=2/);
+  assert.match(swJs, /\.\/js\/scroll-reveal\.js\?v=[1-9]\d*/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v159"/);
+  const indexVerMatch = indexHtml.match(/name="duetoday-web-version"\s+content="v(\d+)"/);
+  assert.ok(indexVerMatch, 'Expected web/index.html duetoday-web-version meta tag');
+  const indexVerNum = Number(indexVerMatch[1]);
+  assert.ok(indexVerNum >= 175, `Expected web/index.html version >= 175, got ${indexVerNum}`);
+  assert.equal(indexVerNum, webVer.versionNumber);
   assert.doesNotMatch(indexHtml, /rubber-band\.js/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
 
   const serverMjs = readRepoFile('server.mjs');
-  assert.match(serverMjs, /version:\s*'v159'/);
-  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v159'/);
+  const serverVerMatch = serverMjs.match(/version:\s*'v(\d+)'/);
+  const serverCacheMatch = serverMjs.match(/swCacheName:\s*'duetoday-shell-v(\d+)'/);
+  assert.ok(serverVerMatch, 'Expected server.mjs fallback version');
+  assert.ok(serverCacheMatch, 'Expected server.mjs fallback swCacheName');
+  assert.ok(Number(serverVerMatch[1]) >= 175, `Expected server.mjs fallback version >= 175, got ${serverVerMatch[1]}`);
+  assert.equal(serverVerMatch[1], serverCacheMatch[1], 'server.mjs fallback version and swCacheName must match');
 
   const gradle = readRepoFile('app/build.gradle.kts');
-  assert.match(gradle, /versionCode\s*=\s*.*:\s*296/);
-  assert.match(gradle, /"1\.0\.196"/);
+  const versionCodeMatch = gradle.match(/versionCode\s*=\s*.*:\s*(\d+)/);
+  assert.ok(versionCodeMatch, 'Expected app/build.gradle.kts fallback versionCode');
+  assert.ok(Number(versionCodeMatch[1]) >= 296, `Expected versionCode >= 296, got ${versionCodeMatch[1]}`);
+  const versionNameMatch = gradle.match(/"1\.0\.(\d+)"/);
+  assert.ok(versionNameMatch, 'Expected app/build.gradle.kts versionName matching 1.0.<N>');
+  assert.ok(Number(versionNameMatch[1]) >= 196, `Expected versionName patch >= 196, got ${versionNameMatch[1]}`);
 
   // Dead paid-AI files removed
   for (const removed of [

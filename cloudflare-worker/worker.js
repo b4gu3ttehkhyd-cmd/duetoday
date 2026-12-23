@@ -54,6 +54,7 @@ const MAX_JWT_LENGTH = 8192;
 const MAX_PATH_LENGTH = 512;
 const MAX_QUERY_LENGTH = 2048;
 const MAX_APPCHECK_BODY_BYTES = 4096;
+const CANVAS_UPSTREAM_TIMEOUT_MS = 15_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_RATE_BUCKETS = 2048;
 const RATE_LIMITS = {
@@ -899,17 +900,33 @@ export default {
     forwardHeaders.set('Cache-Control', 'no-cache, no-store');
     forwardHeaders.set('User-Agent', 'DueToday-Planner/1.0 (+https://b4gu3ttehkhyd-cmd.github.io/duetoday/)');
 
+    const createTimeoutSignal = (timeoutMs) => {
+      if (typeof AbortSignal?.timeout === 'function') {
+        return { signal: AbortSignal.timeout(timeoutMs), cleanup: () => {} };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('Upstream Canvas timeout')), timeoutMs);
+      return { signal: controller.signal, cleanup: () => clearTimeout(timer) };
+    };
+
     try {
       // Use manual redirect handling so an upstream redirect can never leak Authorization to another domain.
-      let upstream = await fetch(targetUrl, {
-        method: 'GET',
-        headers: forwardHeaders,
-        redirect: 'manual',
-        cf: {
-          cacheTtl: -1,
-          cacheEverything: false
-        }
-      });
+      const primaryTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
+      let upstream;
+      try {
+        upstream = await fetch(targetUrl, {
+          method: 'GET',
+          headers: forwardHeaders,
+          redirect: 'manual',
+          signal: primaryTimeout.signal,
+          cf: {
+            cacheTtl: -1,
+            cacheEverything: false
+          }
+        });
+      } finally {
+        primaryTimeout.cleanup();
+      }
 
       if (upstream.status >= 300 && upstream.status < 400) {
         const location = upstream.headers.get('Location') || '';
@@ -921,15 +938,21 @@ export default {
             ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
             !hasDisallowedQueryToken(redirected.searchParams)
           ) {
-            upstream = await fetch(redirected.toString(), {
-              method: 'GET',
-              headers: forwardHeaders,
-              redirect: 'manual',
-              cf: {
-                cacheTtl: -1,
-                cacheEverything: false
-              }
-            });
+            const redirectTimeout = createTimeoutSignal(CANVAS_UPSTREAM_TIMEOUT_MS);
+            try {
+              upstream = await fetch(redirected.toString(), {
+                method: 'GET',
+                headers: forwardHeaders,
+                redirect: 'manual',
+                signal: redirectTimeout.signal,
+                cf: {
+                  cacheTtl: -1,
+                  cacheEverything: false
+                }
+              });
+            } finally {
+              redirectTimeout.cleanup();
+            }
           } else {
             return jsonResponse({ error: 'Blocked cross-domain Canvas redirect.' }, 502, cors);
           }

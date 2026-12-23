@@ -32,6 +32,7 @@ const APP_SHELL_ASSETS = [
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
   './js/landing.js?v=108',
+  './js/mobile-landing-deck.js?v=1',
   './js/sample-demo.js?v=20',
   './js/onboarding.js?v=2',
   './js/modals.js?v=108',

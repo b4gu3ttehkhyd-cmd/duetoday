@@ -223,9 +223,9 @@ function readLocalWebVersion() {
     // Fall back to baseline
   }
   return {
-    version: 'v159',
-    versionNumber: 159,
-    swCacheName: 'duetoday-shell-v159'
+    version: 'v175',
+    versionNumber: 175,
+    swCacheName: 'duetoday-shell-v175'
   };
 }
 
@@ -279,8 +279,8 @@ async function resolveWebVersionInfo(forceRefresh = false) {
   }
   return {
     ...local,
-    versionNumber: localNum || 156,
-    version: `v${localNum || 156}`
+    versionNumber: localNum || 175,
+    version: `v${localNum || 175}`
   };
 }
 
@@ -1744,7 +1744,14 @@ const server = http.createServer(async (req, res) => {
             ? resolvedVer.swCacheName
             : '';
         if (safeCacheName) {
-          swBody = swBody.replace(/(const\s+CACHE_NAME\s*=\s*')[^']*(')/, `$1${safeCacheName}$2`);
+          const existingMatch = swBody.match(/const\s+CACHE_NAME\s*=\s*'([^']*)'/);
+          const existingVerMatch = existingMatch ? existingMatch[1].match(/v(\d+)$/i) : null;
+          const incomingVerMatch = safeCacheName.match(/v(\d+)$/i);
+          const existingVer = existingVerMatch ? Number(existingVerMatch[1]) : 0;
+          const incomingVer = incomingVerMatch ? Number(incomingVerMatch[1]) : 0;
+          if (!existingVer || incomingVer >= existingVer) {
+            swBody = swBody.replace(/(const\s+CACHE_NAME\s*=\s*')[^']*(')/, `$1${safeCacheName}$2`);
+          }
         }
         const buf = Buffer.from(swBody, 'utf8');
         res.writeHead(200, {

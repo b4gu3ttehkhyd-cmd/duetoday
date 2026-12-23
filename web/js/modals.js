@@ -1,6 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
-import { handleTermsLinkClick } from './terms-modal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick } from './terms-modal.js?v=2';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -16,7 +16,6 @@ import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,
   isDailyRecurringNote,
-  parseNaturalReminderPhrase,
   resolveMinuteOfDay,
   toDateInputValue,
   toTimeInputValue,
@@ -341,7 +340,7 @@ export function renderClassModal({
         {
           type: 'button',
           className: 'card-subtle row-between',
-          style: { width: '100%', textAlign: 'left', cursor: 'pointer', gap: '10px', border: '1px solid var(--border-subtle)' },
+          style: { width: '100%', textAlign: 'left', cursor: 'pointer', gap: '10px', flexWrap: 'nowrap', alignItems: 'center', border: '1px solid var(--border-subtle)' },
           onClick: () => {
             onClose();
             onImportFromScreenshot();
@@ -349,16 +348,16 @@ export function renderClassModal({
         },
         el(
           'div',
-          { className: 'row-gap', style: { gap: '10px', minWidth: '0' } },
-          icon('scan', 18),
+          { className: 'row-gap', style: { gap: '10px', minWidth: '0', flex: '1 1 auto' } },
+          el('span', { style: { flexShrink: '0', display: 'inline-flex' } }, icon('scan', 18)),
           el(
             'div',
-            { className: 'stack-sm', style: { gap: '1px' } },
+            { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
             el('strong', { style: { fontSize: '13.5px' } }, 'Import from Timetable Screenshot'),
             el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Scan a photo of your weekly schedule to add multiple classes at once')
           )
         ),
-        icon('arrowRight', 16)
+        el('span', { style: { flexShrink: '0', display: 'inline-flex' } }, icon('arrowRight', 16))
       )
     : null;
 

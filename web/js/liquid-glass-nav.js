@@ -848,7 +848,7 @@ function createLiquidGlassStageController() {
   window.addEventListener('resize', () => {
     bgDirty = true;
     wake(220);
-  });
+  }, { passive: true });
   window.addEventListener('pointerdown', (ev) => {
     if (isEventInsideModal(ev)) return;
     wake(320);
