@@ -14,7 +14,10 @@ import {
   evaluateSpringAtTime,
   invertRubberBandOffset
 } from './android-springs.js?v=1';
-import { createWheelInputClassifier } from './rubber-band.js?v=1';
+import {
+  createWheelInputClassifier,
+  createWheelRubberBandEngine
+} from './rubber-band.js?v=1';
 
 const LINE_DELTA_PX = 24;
 const PAGE_DELTA_PX = 120;
@@ -436,6 +439,7 @@ function handlePlainSegmentedWheel(container, e, isTrackpad = false) {
 
 const hRubberBandMap = new WeakMap();
 const hSuppressClickUntilMap = new WeakMap();
+const activeHorizontalRubberBands = new Set();
 
 function getOrCreateHorizontalRubberBand(container) {
   let rb = hRubberBandMap.get(container);
@@ -445,10 +449,19 @@ function getOrCreateHorizontalRubberBand(container) {
   let velocity = 0;
   let rawPull = 0;
   let springRaf = 0;
+  let springMode = 'none'; // 'none' | 'manual' | 'wheel'
   let springStartTs = 0;
   let springStartOffset = 0;
   let springStartVel = 0;
   let wheelSettleTimer = null;
+  let watchdogTimer = null;
+  let springBackupTimer = null;
+
+  const wheelEngine = createWheelRubberBandEngine({
+    maxRawCap: 200,
+    maxRawExtentRatio: 0.48,
+    maxImpulse: 56
+  });
 
   const applyTransform = (val) => {
     offset = val;
@@ -456,17 +469,30 @@ function getOrCreateHorizontalRubberBand(container) {
       offset = 0;
       container.classList.remove('h-rb-active');
       container.style.removeProperty('--h-rb-x');
+      if (rb) activeHorizontalRubberBands.delete(rb);
       return;
     }
     container.classList.add('h-rb-active');
     container.style.setProperty('--h-rb-x', `${val.toFixed(2)}px`);
+    if (rb) activeHorizontalRubberBands.add(rb);
+  };
+
+  const clearSpringBackupTimer = () => {
+    if (springBackupTimer) {
+      clearTimeout(springBackupTimer);
+      springBackupTimer = null;
+    }
   };
 
   const stopSpring = () => {
     if (springRaf) {
-      cancelAnimationFrame(springRaf);
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(springRaf);
+      }
       springRaf = 0;
     }
+    springMode = 'none';
+    clearSpringBackupTimer();
   };
 
   const clearWheelTimer = () => {
@@ -476,29 +502,54 @@ function getOrCreateHorizontalRubberBand(container) {
     }
   };
 
+  const clearWatchdog = () => {
+    if (watchdogTimer) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+  };
+
   const snapZero = () => {
     stopSpring();
     clearWheelTimer();
+    clearWatchdog();
+    wheelEngine.reset({ clearTail: true });
     rawPull = 0;
     velocity = 0;
     applyTransform(0);
   };
 
+  const armSpringBackupTimer = () => {
+    clearSpringBackupTimer();
+    springBackupTimer = setTimeout(() => {
+      springBackupTimer = null;
+      if (Math.abs(offset) > 0.08 || springRaf) {
+        snapZero();
+      }
+    }, 1350);
+  };
+
   const releaseSpring = () => {
     stopSpring();
     clearWheelTimer();
-    if (Math.abs(offset) < 0.1 || prefersReducedMotion()) {
+    clearWatchdog();
+    wheelEngine.reset({ clearTail: true });
+    if (Math.abs(offset) < 0.1 || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
       snapZero();
       return;
     }
+    springMode = 'manual';
     springStartTs = performance.now();
     springStartOffset = offset;
     springStartVel = Math.max(-1400, Math.min(1400, velocity * 0.35));
     rawPull = 0;
+    armSpringBackupTimer();
 
     const tick = (now) => {
+      if (springMode !== 'manual') return;
       if (!container.isConnected) {
-        springRaf = 0;
+        stopSpring();
+        if (rb) activeHorizontalRubberBands.delete(rb);
         return;
       }
       const elapsedSec = Math.max(0, (now - springStartTs) / 1000);
@@ -521,6 +572,8 @@ function getOrCreateHorizontalRubberBand(container) {
           Math.abs(sample.velocity) <= RUBBER_BAND_CONSTANTS.SETTLE_VELOCITY_EPSILON)
       ) {
         springRaf = 0;
+        springMode = 'none';
+        clearSpringBackupTimer();
         velocity = 0;
         applyTransform(0);
         return;
@@ -531,6 +584,89 @@ function getOrCreateHorizontalRubberBand(container) {
     };
 
     springRaf = requestAnimationFrame(tick);
+  };
+
+  const startWheelReleaseSpring = () => {
+    stopSpring();
+    clearWheelTimer();
+    clearWatchdog();
+    const engineState = wheelEngine.getState();
+    if (
+      engineState.phase !== 'releasing' ||
+      Math.abs(engineState.offset) < 0.1 ||
+      prefersReducedMotion() ||
+      typeof requestAnimationFrame !== 'function'
+    ) {
+      wheelEngine.stepSpring(performance.now(), { reducedMotion: true });
+      rawPull = 0;
+      velocity = 0;
+      applyTransform(0);
+      return;
+    }
+
+    springMode = 'wheel';
+    armSpringBackupTimer();
+
+    const tick = (now) => {
+      if (springMode !== 'wheel') return;
+      if (!container.isConnected) {
+        stopSpring();
+        wheelEngine.reset({ clearTail: true });
+        if (rb) activeHorizontalRubberBands.delete(rb);
+        return;
+      }
+      const step = wheelEngine.stepSpring(now, { reducedMotion: prefersReducedMotion() });
+      velocity = step.velocity;
+      rawPull = 0;
+      if (step.settled) {
+        springRaf = 0;
+        springMode = 'none';
+        clearSpringBackupTimer();
+        applyTransform(0);
+        return;
+      }
+      applyTransform(step.offset);
+      springRaf = requestAnimationFrame(tick);
+    };
+
+    springRaf = requestAnimationFrame(tick);
+  };
+
+  const armWheelIdleTimer = (delayMs) => {
+    clearWheelTimer();
+    wheelSettleTimer = setTimeout(() => {
+      wheelSettleTimer = null;
+      if (!container.isConnected) {
+        snapZero();
+        return;
+      }
+      const rel = wheelEngine.onIdleTimeout(performance.now());
+      if (rel.started) {
+        startWheelReleaseSpring();
+      } else if (Math.abs(offset) > 0.08 && !springRaf) {
+        snapZero();
+      }
+    }, delayMs);
+  };
+
+  const armWatchdog = () => {
+    clearWatchdog();
+    watchdogTimer = setTimeout(() => {
+      watchdogTimer = null;
+      if (!container.isConnected) {
+        snapZero();
+        return;
+      }
+      if (springRaf || Math.abs(offset) < 0.08) return;
+      if (wheelEngine.getState().phase === 'pulling') {
+        const rel = wheelEngine.onIdleTimeout(performance.now());
+        if (rel.started) {
+          startWheelReleaseSpring();
+          return;
+        }
+      }
+      snapZero();
+    }, 320);
   };
 
   rb = {
@@ -547,6 +683,8 @@ function getOrCreateHorizontalRubberBand(container) {
       }
       stopSpring();
       clearWheelTimer();
+      clearWatchdog();
+      wheelEngine.reset({ clearTail: true });
       const span = Math.max(120, container.clientWidth || 320);
       const maxRaw = Math.min(220, span * 0.48);
       rawPull = Math.max(-maxRaw, Math.min(maxRaw, nextRaw));
@@ -554,31 +692,74 @@ function getOrCreateHorizontalRubberBand(container) {
       velocity = (nextOffset - offset) / Math.max(0.008, dtSec);
       applyTransform(nextOffset);
     },
-    pushWheelImpulse(impulse) {
-      if (prefersReducedMotion()) {
-        snapZero();
-        return;
+    handleWheel({ delta, isTrackpad = false, atLeft = false, atRight = false, now }) {
+      if (springMode === 'manual' && Math.abs(offset) > 0.08) {
+        const manualSign = offset > 0 ? 1 : -1;
+        const desiredSign = delta < 0 ? 1 : -1;
+        if (desiredSign === -manualSign) {
+          snapZero();
+          return {
+            handled: false,
+            preventDefault: false,
+            phase: 'idle',
+            offset: 0,
+            velocity: 0,
+            rawPull: 0,
+            isDragging: false,
+            startSpring: false,
+            stopSpring: true,
+            armIdleTimerMs: 0,
+            action: 'handoff-opposite'
+          };
+        }
+        stopSpring();
       }
-      stopSpring();
-      clearWheelTimer();
+
+      const ts = typeof now === 'number' ? now : performance.now();
       const span = Math.max(120, container.clientWidth || 320);
-      if (rawPull === 0 && offset !== 0) {
-        rawPull = invertRubberBandOffset(offset, span);
+      const res = wheelEngine.onWheel({
+        delta,
+        isTrackpad,
+        atStart: atLeft,
+        atEnd: atRight,
+        extent: span,
+        now: ts,
+        reducedMotion: prefersReducedMotion()
+      });
+
+      if (res.stopSpring) {
+        stopSpring();
       }
-      const nextRaw = rawPull + impulse;
-      if ((rawPull > 0 && nextRaw <= 0) || (rawPull < 0 && nextRaw >= 0)) {
-        snapZero();
-        return;
+
+      if (res.armIdleTimerMs > 0) {
+        armWheelIdleTimer(res.armIdleTimerMs);
+      } else {
+        clearWheelTimer();
       }
-      const maxRaw = Math.min(200, span * 0.42);
-      rawPull = Math.max(-maxRaw, Math.min(maxRaw, nextRaw));
-      const nextOffset = computeRubberBandOffset(rawPull, span);
-      velocity = (nextOffset - offset) * 12;
-      applyTransform(nextOffset);
-      wheelSettleTimer = setTimeout(() => {
-        wheelSettleTimer = null;
-        releaseSpring();
-      }, 95);
+
+      if (
+        res.action === 'pull' ||
+        res.action === 'unwind' ||
+        res.action === 'unwind-zero' ||
+        res.action === 'handoff-opposite' ||
+        res.action === 'reduced-motion'
+      ) {
+        rawPull = res.rawPull;
+        velocity = res.velocity;
+        applyTransform(res.offset);
+      }
+
+      if (res.startSpring) {
+        startWheelReleaseSpring();
+      }
+
+      if (Math.abs(offset) > 0.08 && !springRaf) {
+        armWatchdog();
+      } else if (Math.abs(offset) < 0.08) {
+        clearWatchdog();
+      }
+
+      return res;
     },
     releaseSpring,
     snapZero
@@ -631,7 +812,6 @@ function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
   const normPx = directX || normalizeWheelDelta(e, 'y');
   if (!normPx) return false;
 
-  const isHorizontalGesture = Boolean(directX);
   const rb = getOrCreateHorizontalRubberBand(container);
   const existing = scrollAnimMap.get(container);
   const currentPos = container.scrollLeft;
@@ -640,42 +820,35 @@ function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
   const atRight = currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75;
   const pushingPastLeft = atLeft && normPx < 0;
   const pushingPastRight = atRight && normPx > 0;
-  const pullingOpposite = (rb.offset > 0 && normPx > 0) || (rb.offset < 0 && normPx < 0);
 
-  // Trackpad scrolling gets normal horizontal scrolling with NO rubber-band overscroll
-  // and never leaks into scrolling the vertical screen underneath.
-  if (isTrackpad) {
-    if (rb.offset !== 0) {
-      rb.snapZero();
-    }
-    if (pushingPastLeft || pushingPastRight) {
-      cancelScrollAnim(container);
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
-    }
-  } else {
-    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll at bounds
-    // and never leaks into scrolling the vertical screen underneath.
-    if (pushingPastLeft || pushingPastRight) {
-      cancelScrollAnim(container);
-      e.preventDefault();
-      e.stopPropagation();
-      const impulse = Math.max(-56, Math.min(56, -normPx * 0.42));
-      rb.pushWheelImpulse(impulse);
-      return true;
-    }
-    if (pullingOpposite) {
-      cancelScrollAnim(container);
-      e.preventDefault();
-      e.stopPropagation();
-      const impulse = Math.max(-56, Math.min(56, -normPx * 0.42));
-      rb.pushWheelImpulse(impulse);
-      return true;
-    }
-    if (rb.offset !== 0) {
-      rb.releaseSpring();
-    }
+  // Both trackpad and discrete mouse wheel share the momentum-aware rubber-band
+  // engine at left/right boundaries and never leak into vertical page scroll.
+  const wheelRes = rb.handleWheel({
+    delta: normPx,
+    isTrackpad,
+    atLeft,
+    atRight,
+    now: performance.now()
+  });
+
+  if (wheelRes.handled) {
+    cancelScrollAnim(container);
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+
+  if (pushingPastLeft || pushingPastRight) {
+    // Keep boundary scroll contained (e.g., under prefers-reduced-motion) so it
+    // never leaks into scrolling the vertical screen underneath.
+    cancelScrollAnim(container);
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+
+  if (Math.abs(rb.offset) > 0.08 && !atLeft && !atRight) {
+    rb.snapZero();
   }
 
   e.preventDefault();
@@ -1043,6 +1216,26 @@ export function initGlobalHoverWheelScrolling() {
 
   const isTrackpadWheel = createWheelInputClassifier();
   initHorizontalPointerDragAndTouchRubberBand();
+
+  const resetActiveHorizontalRubberBands = () => {
+    if (activeHorizontalRubberBands.size === 0) return;
+    Array.from(activeHorizontalRubberBands).forEach((rb) => {
+      try {
+        rb.snapZero();
+      } catch {
+        // Ignore errors on detached horizontal containers
+      }
+    });
+    activeHorizontalRubberBands.clear();
+  };
+  window.addEventListener('blur', resetActiveHorizontalRubberBands);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        resetActiveHorizontalRubberBands();
+      }
+    });
+  }
 
   window.addEventListener(
     'wheel',

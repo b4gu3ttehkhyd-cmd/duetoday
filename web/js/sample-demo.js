@@ -15,6 +15,7 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
+import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
 import { playPageSwarmTransition } from './swarm-intro.js?v=9';
 
 /**
@@ -372,8 +373,16 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   let navAnim = '';
   let draftNoteTitle = '';
   let draftNoteBody = '';
+  let activeDemoRubberBandDetach = null;
 
   const root = el('div', { className: 'demo-root-host' });
+
+  function detachDemoRubberBand() {
+    if (activeDemoRubberBandDetach) {
+      activeDemoRubberBandDetach();
+      activeDemoRubberBandDetach = null;
+    }
+  }
 
   function clearFocusTimer() {
     if (focusInterval) {
@@ -386,6 +395,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     if (!document.body.contains(root)) {
       window.removeEventListener('keydown', onDemoKeyDown);
       clearFocusTimer();
+      detachDemoRubberBand();
       return;
     }
     if (e.key === 'Escape' && (demo.selectedItemId || demo.selectedAnnouncementId)) {
@@ -400,6 +410,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   function exitDemoSafely(callback, triggerEvent) {
     window.removeEventListener('keydown', onDemoKeyDown);
     clearFocusTimer();
+    detachDemoRubberBand();
     resetAllScrollRevealScopes();
     if (typeof callback === 'function') callback(triggerEvent);
   }
@@ -2175,6 +2186,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     currentTheme = document.documentElement.dataset.theme || currentTheme || 'light';
     const prevMain = root.querySelector('.workspace-main');
     const prevScrollTop = !resetScroll && prevMain ? prevMain.scrollTop : 0;
+    detachDemoRubberBand();
     const prevSearch = preserveSearchFocus ? root.querySelector('input[type="search"]') : null;
     const selStart = prevSearch?.selectionStart ?? null;
     const selEnd = prevSearch?.selectionEnd ?? null;
@@ -2467,6 +2479,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       root.replaceChildren(workspaceShell);
     }
     main.scrollTop = prevScrollTop;
+    activeDemoRubberBandDetach = attachRubberBandOverscroll(main, mainStack);
 
     if (preserveSearchFocus) {
       const nextSearch = root.querySelector('input[type="search"]');
