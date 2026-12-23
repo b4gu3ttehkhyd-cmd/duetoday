@@ -641,6 +641,121 @@ fun sendPasswordSetupEmail(
     }
 }
 
+private const val EMAIL_LINK_PREFS = "duetoday_email_link_auth"
+private const val KEY_PENDING_EMAIL_LINK_ADDR = "pending_email_link_addr"
+
+/**
+ * Sends a passwordless one-time sign-in link to the student's email via Firebase Auth.
+ */
+fun sendOneTimeSignInLinkEmail(
+    context: Context,
+    email: String,
+    scope: CoroutineScope,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onError("Firebase configuration missing: add app/google-services.json before building.")
+        return
+    }
+    val cleanEmail = canonicalizeAuthEmail(email).getOrElse {
+        onError("Enter a valid Gmail or school email address first.")
+        return
+    }
+    scope.launch {
+        var settled = false
+        try {
+            val settings = com.google.firebase.auth.ActionCodeSettings.newBuilder()
+                .setUrl("https://duetodays.com/?emailSignIn=1")
+                .setHandleCodeInApp(true)
+                .setAndroidPackageName(context.packageName, false, null)
+                .build()
+            withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                Firebase.auth.sendSignInLinkToEmail(cleanEmail, settings).await()
+            }
+            context.applicationContext
+                .getSharedPreferences(EMAIL_LINK_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PENDING_EMAIL_LINK_ADDR, cleanEmail)
+                .apply()
+            settled = true
+            onSuccess()
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onError("Request timed out. Check your internet connection and try again.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "One-time sign-in link failed: ${e.message}", e)
+            settled = true
+            onError(friendlyEmailAuthError(e))
+        } finally {
+            if (!settled) {
+                onError("Request was interrupted. Please try again.")
+            }
+        }
+    }
+}
+
+fun getPendingSignInLinkEmail(context: Context): String? =
+    context.applicationContext
+        .getSharedPreferences(EMAIL_LINK_PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_PENDING_EMAIL_LINK_ADDR, null)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+fun clearPendingSignInLinkEmail(context: Context) {
+    context.applicationContext
+        .getSharedPreferences(EMAIL_LINK_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .remove(KEY_PENDING_EMAIL_LINK_ADDR)
+        .apply()
+}
+
+fun completeOneTimeEmailLinkSignIn(
+    context: Context,
+    email: String,
+    emailLink: String,
+    scope: CoroutineScope,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+): Job? {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onAuthError("Firebase configuration missing.")
+        return null
+    }
+    val cleanEmail = canonicalizeAuthEmail(email).getOrElse {
+        onAuthError(it.message ?: "Please enter the email address where you received the link.")
+        return null
+    }
+    if (!Firebase.auth.isSignInWithEmailLink(emailLink)) {
+        onAuthError("That sign-in link is invalid or expired. Request a new one-time link.")
+        return null
+    }
+    return scope.launch {
+        var settled = false
+        try {
+            executeFirebaseSignInWithRetry("signInWithEmailLink") {
+                Firebase.auth.signInWithEmailLink(cleanEmail, emailLink)
+            }
+            clearPendingSignInLinkEmail(context)
+            warmUpAppCheckIfSignedIn()
+            settled = true
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Completing email link sign-in failed: ${e.message}", e)
+            settled = true
+            onAuthError(friendlyEmailAuthError(e))
+        } finally {
+            if (!settled) {
+                onAuthError("Sign-in link verification was interrupted. Please try again.")
+            }
+        }
+    }
+}
+
 fun currentUserHasPasswordLogin(): Boolean {
     val user = try {
         Firebase.auth.currentUser

@@ -312,9 +312,81 @@ object DueDateFormatter {
         val diffMinutes = ((nowMillis - syncEpochMillis).coerceAtLeast(0L)) / 60_000L
         return when {
             diffMinutes < 1L -> "just now"
-            diffMinutes < 60L -> "${diffMinutes}m ago"
+            diffMinutes == 1L -> "1 min ago"
+            diffMinutes < 60L -> "$diffMinutes min ago"
             diffMinutes < 1440L -> "${diffMinutes / 60L}h ago"
             else -> shortMonthDayFormat.get()!!.format(Date(syncEpochMillis))
+        }
+    }
+
+    fun formatUpdatedAgoLabel(syncEpochMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+        if (syncEpochMillis <= 0L) return "Not synced yet"
+        return "Updated ${formatRelativeSyncTime(syncEpochMillis, nowMillis)}"
+    }
+
+    fun formatRelativeDuePhrase(
+        dueAtMillis: Long?,
+        isAllDay: Boolean,
+        isDone: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        if (dueAtMillis == null || dueAtMillis <= 0L) return "No due date"
+        val bounds = getDayBounds(nowMillis)
+        val timeText = formatTime(dueAtMillis, isAllDay)
+        if (isDone) {
+            return when {
+                dueAtMillis in bounds.startOfToday until bounds.startOfTomorrow ->
+                    if (isAllDay) "today" else "today $timeText"
+                dueAtMillis in bounds.startOfTomorrow until bounds.startOfDayAfterTomorrow ->
+                    if (isAllDay) "tomorrow" else "tomorrow $timeText"
+                else -> shortMonthDayFormat.get()!!.format(Date(dueAtMillis))
+            }
+        }
+        val diffMillis = dueAtMillis - nowMillis
+        if (diffMillis < 0L) {
+            if (isAllDay && dueAtMillis >= bounds.startOfToday) return "due today"
+            val absMins = (abs(diffMillis) / 60_000L).coerceAtLeast(1L)
+            val absHrs = absMins / 60L
+            val absDays = absHrs / 24L
+            return when {
+                absMins < 60L -> "overdue by ${absMins}m"
+                absHrs < 24L -> if (absHrs == 1L) "overdue by 1 hour" else "overdue by $absHrs hours"
+                absDays == 1L -> "overdue by 1 day"
+                else -> "overdue by $absDays days"
+            }
+        }
+        if (dueAtMillis in bounds.startOfTomorrow until bounds.startOfDayAfterTomorrow) {
+            return if (isAllDay) "due tomorrow" else "due tomorrow $timeText"
+        }
+        val mins = (diffMillis / 60_000L).coerceAtLeast(1L)
+        val hrs = mins / 60L
+        val days = hrs / 24L
+        return when {
+            mins < 60L -> "due in ${mins}m"
+            hrs < 24L -> if (hrs == 1L) "due in 1 hour" else "due in $hrs hours"
+            days < 7L -> if (days == 1L) "due in 1 day" else "due in $days days"
+            else -> "due ${shortMonthDayFormat.get()!!.format(Date(dueAtMillis))}"
+        }
+    }
+
+    fun formatDueDateWithRelative(
+        dueAtMillis: Long?,
+        isAllDay: Boolean,
+        isDone: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        if (dueAtMillis == null || dueAtMillis <= 0L) return "No due date"
+        val base = formatFullDueDateTime(dueAtMillis, isAllDay)
+        val rel = formatRelativeDuePhrase(dueAtMillis, isAllDay, isDone, nowMillis)
+        return if (isDone || rel.isBlank()) base else "$base · $rel"
+    }
+
+    fun formatFileSize(bytes: Long?): String {
+        if (bytes == null || bytes <= 0L) return ""
+        return when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+            else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
         }
     }
 

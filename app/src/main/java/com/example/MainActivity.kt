@@ -161,6 +161,7 @@ import com.example.ui.components.LiquidGlassBottomNav
 import com.example.ui.components.LiquidGlassNavItem
 import com.example.ui.components.LiquidGlassNavRail
 import com.example.ui.components.ScheduleImportSheet
+import com.example.ui.components.WorkspaceSearchOverlay
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AssignmentDetailScreen
 import com.example.ui.screens.AuthScreen
@@ -182,6 +183,7 @@ import com.example.ui.theme.LocalTabEntranceKey
 import com.example.ui.theme.RubberBandOverscrollContainer
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.webFabPopTransition
 import com.example.ui.theme.webTabTransition
 import kotlin.math.abs
@@ -298,18 +300,6 @@ class MainActivity : ComponentActivity() {
             }
             else -> null
         }
-    }
-}
-
-private sealed interface PendingMarkDoneTarget {
-    val displayTitle: String
-
-    data class Item(val item: AcademicItemEntity) : PendingMarkDoneTarget {
-        override val displayTitle: String get() = item.title
-    }
-
-    data class Note(val note: PersonalNoteEntity) : PendingMarkDoneTarget {
-        override val displayTitle: String get() = note.title
     }
 }
 
@@ -578,9 +568,12 @@ fun DueTodayApp(
     val focusState by viewModel.focusState.collectAsStateWithLifecycle()
     val isFocusRunning = focusState.isRunning
     var showWidgetStudio by rememberSaveable { mutableStateOf(false) }
+    var showWorkspaceSearch by rememberSaveable { mutableStateOf(false) }
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val assignmentExtrasState by viewModel.assignmentExtrasState.collectAsStateWithLifecycle()
+    val reducedMotion = rememberReducedMotionEnabled()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val browserErrorMsg = stringResource(R.string.account_update_browser_error)
@@ -746,22 +739,12 @@ fun DueTodayApp(
         }
     }
 
-    var pendingMarkDoneConfirm by remember { mutableStateOf<PendingMarkDoneTarget?>(null) }
-
     val onRequestToggleItem: (AcademicItemEntity) -> Unit = { item ->
-        if (item.isDone) {
-            viewModel.toggleItemCompleted(item)
-        } else {
-            pendingMarkDoneConfirm = PendingMarkDoneTarget.Item(item)
-        }
+        viewModel.toggleItemCompleted(item)
     }
 
     val onRequestToggleNote: (PersonalNoteEntity) -> Unit = { note ->
-        if (note.isCompleted) {
-            viewModel.toggleNoteCompleted(note)
-        } else {
-            pendingMarkDoneConfirm = PendingMarkDoneTarget.Note(note)
-        }
+        viewModel.toggleNoteCompleted(note)
     }
 
     LaunchedEffect(uiState.snackbarMessage, uiState.snackbarEventId) {
@@ -805,7 +788,10 @@ fun DueTodayApp(
                 isSyncing = uiState.isSyncing,
                 errorMessage = uiState.connectError,
                 canDismiss = uiState.canDismissConnectScreen,
-                onConnectToken = { domain, token -> viewModel.connectWithToken(domain, token) },
+                initialSessionOnly = uiState.account.sessionOnly,
+                onConnectToken = { domain, token, sessionOnly ->
+                    viewModel.connectWithToken(domain, token, sessionOnly)
+                },
                 onSkipToClasses = { viewModel.skipOnboardingToClasses() },
                 onDismiss = { viewModel.dismissConnectScreen() }
             )
@@ -961,6 +947,7 @@ fun DueTodayApp(
                                 onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
                                 onOpenUpdateDownload = launchUpdateDownload,
                                 onOpenWidgetStudio = { showWidgetStudio = true },
+                                onOpenSearch = { showWorkspaceSearch = true },
                                 onSignOut = onSignOut,
                                 onRequestToggleItem = onRequestToggleItem,
                                 onRequestToggleNote = onRequestToggleNote,
@@ -1011,41 +998,26 @@ fun DueTodayApp(
         )
     }
 
-    // Mark Done Confirmation Dialog (prevents accidental misclicks)
-    pendingMarkDoneConfirm?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingMarkDoneConfirm = null },
-            title = { Text(stringResource(R.string.confirm_mark_done_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.confirm_mark_done_body,
-                        target.displayTitle.ifBlank { "this item" }
-                    )
-                )
+    // Unified Search Everything Overlay (Tasks, Classes, Announcements, Notes)
+    AnimatedVisibility(
+        visible = showWorkspaceSearch,
+        enter = if (reducedMotion) fadeIn(tween(110)) else fadeIn(tween(220, easing = DueTodayMotion.EaseOutExpo)) +
+            scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = DueTodayMotion.EaseOutExpo)),
+        exit = if (reducedMotion) fadeOut(tween(90)) else fadeOut(tween(150, easing = DueTodayMotion.EaseInOutStandard)) +
+            scaleOut(targetScale = 0.97f, animationSpec = tween(150, easing = DueTodayMotion.EaseInOutStandard))
+    ) {
+        BackHandler { showWorkspaceSearch = false }
+        WorkspaceSearchOverlay(
+            uiState = uiState,
+            onDismiss = { showWorkspaceSearch = false },
+            onSelectAssignment = { item -> viewModel.openItemDetail(item) },
+            onSelectClass = { session ->
+                viewModel.selectClassDay(session.dayOfWeek)
+                viewModel.selectTab(AppTab.CLASSES)
+                viewModel.openEditClassSheet(session)
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        when (target) {
-                            is PendingMarkDoneTarget.Item -> viewModel.toggleItemCompleted(target.item)
-                            is PendingMarkDoneTarget.Note -> viewModel.toggleNoteCompleted(target.note)
-                        }
-                        pendingMarkDoneConfirm = null
-                    },
-                    modifier = Modifier.testTag("confirm_mark_done_button")
-                ) {
-                    Text(stringResource(R.string.detail_mark_done))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingMarkDoneConfirm = null },
-                    modifier = Modifier.testTag("cancel_mark_done_button")
-                ) {
-                    Text(stringResource(R.string.courses_cancel))
-                }
-            }
+            onSelectAnnouncement = { ann -> viewModel.openAnnouncementDetail(ann) },
+            onSelectNote = { note -> viewModel.openNoteDetail(note) }
         )
     }
 
@@ -1131,22 +1103,30 @@ fun DueTodayApp(
     }
     AnimatedVisibility(
         visible = detailItem != null,
-        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
-            scaleIn(
-                initialScale = 0.94f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-            ) +
-            slideInVertically(
-                animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
-            ) { it / 8 },
-        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
-            scaleOut(
-                targetScale = 0.92f,
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) +
-            slideOutVertically(
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) { it / 6 }
+        enter = if (reducedMotion) {
+            fadeIn(tween(120))
+        } else {
+            fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+                ) +
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
+                ) { it / 8 }
+        },
+        exit = if (reducedMotion) {
+            fadeOut(tween(100))
+        } else {
+            fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
+                scaleOut(
+                    targetScale = 0.92f,
+                    animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
+                ) +
+                slideOutVertically(
+                    animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
+                ) { it / 6 }
+        }
     ) {
         val activeDetailItem = detailItem ?: renderedDetailItem
         if (activeDetailItem != null) {
@@ -1154,7 +1134,9 @@ fun DueTodayApp(
                 viewModel.closeItemDetail()
             }
             val matchingCourse = uiState.courses.firstOrNull { it.id == activeDetailItem.courseId }
-            val canRefreshSub = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
+            val isCanvasConnected = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
+                uiState.account.schoolHost.isNotBlank()
+            val canRefreshSub = isCanvasConnected &&
                 (activeDetailItem.id.startsWith("asgn_", ignoreCase = true) || activeDetailItem.id.startsWith("assign_", ignoreCase = true)) &&
                 activeDetailItem.courseId.toLongOrNull() != null
             AssignmentDetailScreen(
@@ -1166,7 +1148,28 @@ fun DueTodayApp(
                 onStartFocus = { if (detailItem != null) viewModel.startFocusForItem(activeDetailItem) },
                 isRefreshingSubmission = uiState.isLoadingSubmissionDetail,
                 canRefreshSubmission = canRefreshSub,
-                onRefreshSubmission = { if (detailItem != null) viewModel.refreshSelectedItemSubmission() }
+                onRefreshSubmission = { if (detailItem != null) viewModel.refreshSelectedItemSubmission() },
+                schoolHost = uiState.account.schoolHost,
+                hasLocalCanvasToken = isCanvasConnected,
+                extrasState = assignmentExtrasState,
+                onDownloadFile = { fileItem, onReady ->
+                    viewModel.downloadCanvasFile(fileItem, onReady)
+                },
+                onPreviewFile = { fileItem, kind ->
+                    viewModel.previewCanvasFile(fileItem, kind)
+                },
+                onCloseFilePreview = { viewModel.closeCanvasFilePreview() },
+                onOpenCourseResources = { courseId, mode ->
+                    viewModel.openCourseResourcePanel(courseId, mode)
+                },
+                onCloseCourseResources = { viewModel.closeCourseResourcePanel() },
+                onSwitchCourseResourceMode = { mode ->
+                    viewModel.switchCourseResourceMode(mode)
+                },
+                onCoursePagesQueryChange = { q -> viewModel.updateCoursePagesQuery(q) },
+                onCourseFilesQueryChange = { q -> viewModel.updateCourseFilesQuery(q) },
+                onOpenCoursePage = { page -> viewModel.openCoursePage(page) },
+                onBackToCoursePagesList = { viewModel.backToCoursePagesList() }
             )
         }
     }
@@ -1343,6 +1346,7 @@ private fun MainTabContent(
     onConnectOrSyncWorkspace: () -> Unit,
     onOpenUpdateDownload: (String) -> Unit,
     onOpenWidgetStudio: () -> Unit,
+    onOpenSearch: () -> Unit,
     onSignOut: () -> Unit,
     onRequestToggleItem: (AcademicItemEntity) -> Unit,
     onRequestToggleNote: (PersonalNoteEntity) -> Unit,
@@ -1457,7 +1461,19 @@ private fun MainTabContent(
                 LocalTabEntranceKey provides meta.first,
                 LocalTabEnteredAtMs provides meta.second
             ) {
-                RubberBandOverscrollContainer(key = tab) {
+                val tabPullToRefresh: (() -> Unit)? = if (
+                    uiState.account.isConnected &&
+                    (tab == AppTab.TODAY || tab == AppTab.DUE_DATES)
+                ) {
+                    { viewModel.syncCanvas() }
+                } else {
+                    null
+                }
+                RubberBandOverscrollContainer(
+                    key = tab,
+                    isRefreshing = uiState.isSyncing && tabPullToRefresh != null,
+                    onRefresh = tabPullToRefresh
+                ) {
                     when (tab) {
                         AppTab.TODAY -> TodayScreen(
                             uiState = uiState,
@@ -1487,6 +1503,7 @@ private fun MainTabContent(
                             onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
                             onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
                             onOpenWidgetStudio = onOpenWidgetStudio,
+                            onOpenSearch = onOpenSearch,
                             listState = todayListState
                         )
 
@@ -1516,6 +1533,7 @@ private fun MainTabContent(
                             onToggleComplete = onRequestToggleItem,
                             onOpenConnect = { viewModel.openConnectScreen() },
                             onSyncNow = { viewModel.syncCanvas() },
+                            onOpenSearch = onOpenSearch,
                             listState = dueDatesListState
                         )
 

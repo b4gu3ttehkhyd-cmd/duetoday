@@ -27,6 +27,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -164,8 +165,13 @@ fun Modifier.staggeredEntrance(
     key: Any? = Unit,
     offsetYPx: Float = 22f
 ): Modifier = composed {
-    val progress = remember(key) { Animatable(0f) }
-    LaunchedEffect(key) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val progress = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
         val delayMs = (index.coerceIn(0, 6)) * 28
         progress.animateTo(
             targetValue = 1f,
@@ -173,9 +179,11 @@ fun Modifier.staggeredEntrance(
         )
     }
     this.graphicsLayer {
-        val t = progress.value
-        alpha = t
-        translationY = (1f - t) * offsetYPx
+        val t = if (reducedMotion) 1f else progress.value
+        if (t < 0.999f) {
+            alpha = t
+            translationY = (1f - t) * offsetYPx
+        }
     }
 }
 
@@ -196,6 +204,7 @@ fun Modifier.tabStaggeredEntrance(
     index: Int,
     offsetYDp: Float = 26f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
     val entranceKey = LocalTabEntranceKey.current
     val enteredAtMs = LocalTabEnteredAtMs.current
     val density = LocalDensity.current
@@ -205,48 +214,53 @@ fun Modifier.tabStaggeredEntrance(
         if (entranceKey <= 0 || enteredAtMs <= 0L) Long.MAX_VALUE
         else (SystemClock.uptimeMillis() - enteredAtMs).coerceAtLeast(0L)
     }
-    val shouldAnimate = initialElapsedMs < 460L
+    val shouldAnimate = !reducedMotion && initialElapsedMs < 460L
     val alphaAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0f else 1f) }
     val bounceAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0f else 1f) }
     val scaleAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0.93f else 1f) }
 
-    LaunchedEffect(entranceKey) {
-        if (shouldAnimate) {
-            val delayMs = ((index.coerceIn(0, 8)) * 38L - initialElapsedMs).coerceAtLeast(0L)
-            if (delayMs > 0L) {
-                delay(delayMs)
-            }
-            launch {
-                alphaAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = 220,
-                        easing = DueTodayMotion.EaseElegant
-                    )
+    LaunchedEffect(entranceKey, reducedMotion) {
+        if (reducedMotion || !shouldAnimate) {
+            alphaAnim.snapTo(1f)
+            bounceAnim.snapTo(1f)
+            scaleAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val delayMs = ((index.coerceIn(0, 8)) * 38L - initialElapsedMs).coerceAtLeast(0L)
+        if (delayMs > 0L) {
+            delay(delayMs)
+        }
+        launch {
+            alphaAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 220,
+                    easing = DueTodayMotion.EaseElegant
                 )
-            }
-            launch {
-                bounceAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.56f,
-                        stiffness = 340f
-                    )
+            )
+        }
+        launch {
+            bounceAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.56f,
+                    stiffness = 340f
                 )
-            }
-            launch {
-                scaleAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.54f,
-                        stiffness = 320f
-                    )
+            )
+        }
+        launch {
+            scaleAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.54f,
+                    stiffness = 320f
                 )
-            }
+            )
         }
     }
 
     this.graphicsLayer {
+        if (reducedMotion) return@graphicsLayer
         val a = alphaAnim.value.coerceIn(0f, 1f)
         val b = bounceAnim.value
         val s = scaleAnim.value
@@ -269,13 +283,20 @@ fun Modifier.detailSectionEntrance(
     key: Any?,
     offsetYDp: Float = 26f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
     val density = LocalDensity.current
     val offsetYPx = remember(density, offsetYDp) { with(density) { offsetYDp.dp.toPx() } }
-    val alphaAnim = remember(key) { Animatable(0f) }
-    val slideAnim = remember(key) { Animatable(0f) }
-    val scaleAnim = remember(key) { Animatable(0.935f) }
+    val alphaAnim = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
+    val slideAnim = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
+    val scaleAnim = remember(key) { Animatable(if (reducedMotion) 1f else 0.935f) }
 
-    LaunchedEffect(key) {
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            alphaAnim.snapTo(1f)
+            slideAnim.snapTo(1f)
+            scaleAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
         val delayMs = (index.coerceIn(0, 8)) * 45L
         if (delayMs > 0L) {
             delay(delayMs)
@@ -310,6 +331,7 @@ fun Modifier.detailSectionEntrance(
     }
 
     this.graphicsLayer {
+        if (reducedMotion) return@graphicsLayer
         val a = alphaAnim.value.coerceIn(0f, 1f)
         val b = slideAnim.value
         val s = scaleAnim.value
@@ -793,40 +815,55 @@ object DueTodayRubberBand {
 @Composable
 fun RubberBandOverscrollContainer(
     key: Any? = Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val offsetAnim = remember(key) { Animatable(0f) }
     val rawOverscrollPx = remember(key) { mutableFloatStateOf(0f) }
     var viewportHeightPx by remember { mutableFloatStateOf(1f) }
+    var thresholdCrossed by remember(key) { mutableStateOf(false) }
+    val triggerDistancePx = remember(density) { with(density) { 68.dp.toPx() } }
 
     LaunchedEffect(key, reducedMotion) {
-        if (reducedMotion) {
+        if (reducedMotion && onRefresh == null) {
             rawOverscrollPx.floatValue = 0f
             offsetAnim.snapTo(0f)
         }
     }
 
-    val releaseOverscroll: () -> Unit = remember(key, reducedMotion) {
+    val releaseOverscroll: () -> Unit = remember(key, reducedMotion, onRefresh, isRefreshing) {
         {
-            if (!reducedMotion && (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f)) {
+            val pulledEnough = onRefresh != null && !isRefreshing && offsetAnim.value >= triggerDistancePx
+            if (pulledEnough) {
+                onRefresh?.invoke()
+            }
+            thresholdCrossed = false
+            if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
                 rawOverscrollPx.floatValue = 0f
                 scope.launch {
-                    offsetAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = DueTodayRubberBand.settleSpring()
-                    )
+                    if (reducedMotion) {
+                        offsetAnim.snapTo(0f)
+                    } else {
+                        offsetAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = DueTodayRubberBand.settleSpring()
+                        )
+                    }
                 }
             }
         }
     }
 
-    val connection = remember(key, reducedMotion) {
+    val connection = remember(key, reducedMotion, onRefresh, isRefreshing) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (reducedMotion || source != NestedScrollSource.UserInput) return Offset.Zero
+                if ((reducedMotion && onRefresh == null) || source != NestedScrollSource.UserInput) return Offset.Zero
                 val currentRaw = rawOverscrollPx.floatValue
                 if (currentRaw == 0f || available.y == 0f) return Offset.Zero
 
@@ -841,6 +878,9 @@ fun RubberBandOverscrollContainer(
                     }
                     val target = DueTodayRubberBand.computeOffset(rawOverscrollPx.floatValue, viewportHeightPx)
                     scope.launch { offsetAnim.snapTo(target) }
+                    if (onRefresh != null && target < triggerDistancePx) {
+                        thresholdCrossed = false
+                    }
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -851,7 +891,11 @@ fun RubberBandOverscrollContainer(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (reducedMotion || source != NestedScrollSource.UserInput || abs(available.y) < 0.01f) {
+                if ((reducedMotion && onRefresh == null) || source != NestedScrollSource.UserInput || abs(available.y) < 0.01f) {
+                    return Offset.Zero
+                }
+                // Under reduced motion with pull-to-refresh enabled, only track downward top pull
+                if (reducedMotion && available.y < 0f && rawOverscrollPx.floatValue <= 0f) {
                     return Offset.Zero
                 }
                 // Seamlessly catch mid-bounce without any pop
@@ -859,13 +903,25 @@ fun RubberBandOverscrollContainer(
                     rawOverscrollPx.floatValue = DueTodayRubberBand.invertOffset(offsetAnim.value, viewportHeightPx)
                 }
                 rawOverscrollPx.floatValue += available.y
+                if (reducedMotion && rawOverscrollPx.floatValue < 0f) {
+                    rawOverscrollPx.floatValue = 0f
+                }
                 val target = DueTodayRubberBand.computeOffset(rawOverscrollPx.floatValue, viewportHeightPx)
                 scope.launch { offsetAnim.snapTo(target) }
+                if (onRefresh != null && !isRefreshing) {
+                    val nowCrossed = target >= triggerDistancePx
+                    if (nowCrossed && !thresholdCrossed) {
+                        thresholdCrossed = true
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    } else if (!nowCrossed && thresholdCrossed) {
+                        thresholdCrossed = false
+                    }
+                }
                 return Offset(0f, available.y)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (reducedMotion) return Velocity.Zero
+                if (reducedMotion && onRefresh == null) return Velocity.Zero
                 if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
                     releaseOverscroll()
                     return Velocity(0f, available.y)
@@ -874,7 +930,7 @@ fun RubberBandOverscrollContainer(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (reducedMotion) return Velocity.Zero
+                if (reducedMotion && onRefresh == null) return Velocity.Zero
                 if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
                     releaseOverscroll()
                     return Velocity(0f, available.y)
@@ -883,6 +939,10 @@ fun RubberBandOverscrollContainer(
             }
         }
     }
+
+    val pullOffset = offsetAnim.value.coerceAtLeast(0f)
+    val showPullIndicator = onRefresh != null && (pullOffset > 14f || isRefreshing)
+    val pullProgress = (pullOffset / triggerDistancePx).coerceIn(0f, 1f)
 
     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         Box(
@@ -893,8 +953,8 @@ fun RubberBandOverscrollContainer(
                         viewportHeightPx = size.height.toFloat()
                     }
                 }
-                .pointerInput(key, reducedMotion) {
-                    if (reducedMotion) return@pointerInput
+                .pointerInput(key, reducedMotion, onRefresh) {
+                    if (reducedMotion && onRefresh == null) return@pointerInput
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Final)
@@ -905,11 +965,56 @@ fun RubberBandOverscrollContainer(
                     }
                 }
                 .nestedScroll(connection)
-                .graphicsLayer {
-                    translationY = if (reducedMotion) 0f else offsetAnim.value
-                }
         ) {
-            content()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = if (reducedMotion) 0f else offsetAnim.value
+                    }
+            ) {
+                content()
+            }
+
+            if (showPullIndicator) {
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            val yPx = if (isRefreshing) 28f else (pullOffset * 0.45f).coerceIn(8f, 48f)
+                            translationY = yPx
+                            alpha = if (isRefreshing) 1f else pullProgress.coerceIn(0.2f, 1f)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .size(width = 148.dp, height = 34.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isRefreshing) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = when {
+                                isRefreshing -> "  Syncing…"
+                                pullProgress >= 1f -> "Release to sync"
+                                else -> "Pull to refresh"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
         }
     }
 }

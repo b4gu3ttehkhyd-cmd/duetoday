@@ -97,10 +97,19 @@ fun AssignmentCard(
     }
 
     val noDueDateText = stringResource(R.string.detail_no_due_date)
-    val timeLineText = remember(item.dueAtMillis, item.isAllDay, showFullDate, noDueDateText) {
-        item.dueAtMillis?.let {
-            if (showFullDate) DueDateFormatter.formatFullDueDateTime(it, item.isAllDay)
-            else DueDateFormatter.formatTime(it, item.isAllDay)
+    val timeLineText = remember(item.dueAtMillis, item.isAllDay, item.isDone, showFullDate, now, noDueDateText) {
+        item.dueAtMillis?.let { ms ->
+            if (showFullDate) {
+                DueDateFormatter.formatDueDateWithRelative(ms, item.isAllDay, item.isDone, now)
+            } else {
+                val baseTime = DueDateFormatter.formatTime(ms, item.isAllDay)
+                if (item.isDone) {
+                    baseTime
+                } else {
+                    val rel = DueDateFormatter.formatRelativeDuePhrase(ms, item.isAllDay, isDone = false, nowMillis = now)
+                    "$baseTime · $rel"
+                }
+            }
         } ?: noDueDateText
     }
 
@@ -186,11 +195,12 @@ fun AssignmentCard(
                 .padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Completion checkbox with 48dp touch target
+            // Completion checkbox: keeps small 24dp visual circle inside an expanded 48x48dp hit target
             IconButton(
                 onClick = onToggleComplete,
                 modifier = Modifier
-                    .padding(start = 4.dp)
+                    .padding(start = 2.dp)
+                    .size(48.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("toggle_done_${item.id}")
             ) {

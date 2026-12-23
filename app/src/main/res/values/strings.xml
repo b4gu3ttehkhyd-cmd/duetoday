@@ -787,4 +787,70 @@
     <string name="account_accessibility_statement">Accessibility Statement</string>
     <string name="account_privacy_policy">Privacy &amp; Security Policy</string>
     <string name="account_terms_of_use">Terms of Use</string>
+
+    <!-- Sign-in Order & One-Time Link -->
+    <string name="auth_email_primary_cta">Sign In with Email or One-Time Link</string>
+    <string name="auth_email_one_time_link_cta">Send One-Time Sign-In Link</string>
+    <string name="auth_email_link_sent">One-time sign-in link sent to %1$s. Check your inbox and tap the link to sign in.</string>
+
+    <!-- Guided First-Time Canvas Setup & Session-Only Mode -->
+    <string name="connect_switch_quick_form">Quick form</string>
+    <string name="connect_switch_guided_setup">Step-by-step guide</string>
+    <string name="connect_guide_step_eyebrow">STEP %1$d OF %2$d</string>
+    <string name="connect_guide_step1_title">Open your Canvas Settings</string>
+    <string name="connect_guide_step1_body">Tap below to open your school\'s Canvas settings in your browser, or go to Account → Settings in Canvas.</string>
+    <string name="connect_guide_step2_title">Scroll to Approved Integrations</string>
+    <string name="connect_guide_step2_body">In Canvas Settings, scroll down until you see the Approved Integrations section.</string>
+    <string name="connect_guide_step3_title">Create a read-only access token</string>
+    <string name="connect_guide_step3_body">Tap + New Access Token, type DueToday as the purpose, tap Generate Token, and copy the token.</string>
+    <string name="connect_guide_step4_title">Paste your token and connect</string>
+    <string name="connect_guide_back">Back</string>
+    <string name="connect_guide_next">Next</string>
+    <string name="connect_use_different_url">Use a different Canvas URL</string>
+    <string name="connect_hide_school_url">Hide school Canvas URL</string>
+    <string name="connect_privacy_heading">Stays on this device only</string>
+    <string name="connect_privacy_device_only">Your Canvas access token stays encrypted on your device and is never uploaded to our servers or stored in Firestore.</string>
+    <string name="connect_session_only_title">Session-Only Mode</string>
+    <string name="connect_session_only_body">Keep your Canvas token in memory only and forget it when the app closes.</string>
+
+    <!-- Search Everything & Empty States -->
+    <string name="workspace_search_open_cd">Search tasks, classes, notes</string>
+    <string name="workspace_search_close_cd">Close search</string>
+    <string name="workspace_search_placeholder">Search tasks, classes, notes…</string>
+    <string name="workspace_search_quick_jump">Quick jump across tasks, classes, announcements, and notes</string>
+    <string name="workspace_search_no_matches">No matches for \"%1$s\"</string>
+    <string name="workspace_search_no_matches_body">Try another keyword, class name, or clear your search.</string>
+    <string name="workspace_search_empty_title">Nothing to search yet</string>
+    <string name="workspace_search_empty_body">Connect Canvas, add a class, or write a note and you can search them all from here.</string>
+    <string name="workspace_search_clear_cta">Clear search</string>
+    <string name="schedule_empty_clear_filters">Clear filters</string>
+
+    <!-- Canvas Assignment Files, Preview & In-Assignment Course Pages/Files -->
+    <string name="assignment_files_links_heading">Files, Links &amp; Course Resources</string>
+    <string name="assignment_files_tap_hint">Tap a file to download</string>
+    <string name="assignment_links_subheading">Links (%1$d)</string>
+    <string name="canvas_file_download">Download</string>
+    <string name="canvas_file_preview">Preview</string>
+    <string name="canvas_file_opening">Opening…</string>
+    <string name="canvas_preview_close_cd">Close preview</string>
+    <string name="course_panel_back_to_assignment">Assignment</string>
+    <string name="course_panel_pages">Pages</string>
+    <string name="course_panel_files">Files</string>
+    <string name="course_panel_all_pages">All Pages</string>
+    <string name="course_panel_pages_subtitle">Read course Pages, links, and files without leaving this assignment.</string>
+    <string name="course_panel_files_subtitle">Search and download files from this course\'s Canvas Files tab.</string>
+    <string name="course_panel_search_pages">Search course pages…</string>
+    <string name="course_panel_search_files">Search course files by name…</string>
+    <string name="course_panel_pages_disabled_title">This class doesn\'t use Pages in Canvas</string>
+    <string name="course_panel_pages_disabled_body">Your teacher hasn\'t enabled the Pages tab for this class. Check Files instead or open the class in Canvas.</string>
+    <string name="course_panel_files_disabled_title">This class doesn\'t use Files in Canvas</string>
+    <string name="course_panel_files_disabled_body">Your teacher hasn\'t enabled the Files tab for this class. Check Pages instead or open the class in Canvas.</string>
+    <string name="course_panel_switch_to_files">Switch to Files</string>
+    <string name="course_panel_switch_to_pages">Switch to Pages</string>
+    <string name="course_panel_pages_error_title">Could not load course Pages</string>
+    <string name="course_panel_files_error_title">Could not load course Files</string>
+    <string name="course_panel_pages_empty_title">No Pages published yet</string>
+    <string name="course_panel_pages_empty_body">This class doesn\'t have any published Canvas Pages yet. Try checking course Files.</string>
+    <string name="course_panel_files_empty_title">No course files yet</string>
+    <string name="course_panel_files_empty_body">This class doesn\'t have any visible files in the Files tab yet. Try checking course Pages.</string>
 </resources>

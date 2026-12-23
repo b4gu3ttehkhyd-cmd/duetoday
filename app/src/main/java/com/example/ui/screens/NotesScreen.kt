@@ -322,6 +322,7 @@ fun PersonalNoteCard(
                 onClick = onToggleComplete,
                 modifier = Modifier
                     .padding(start = 2.dp)
+                    .size(48.dp)
                     .testTag("note_check_${note.id}")
             ) {
                 AnimatedCheckCircle(
@@ -408,7 +409,9 @@ fun PersonalNoteCard(
 
             IconButton(
                 onClick = onTogglePin,
-                modifier = Modifier.testTag("note_pin_${note.id}")
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("note_pin_${note.id}")
             ) {
                 Icon(
                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,

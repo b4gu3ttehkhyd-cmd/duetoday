@@ -261,6 +261,125 @@ object UrlSecurityValidator {
         throw IOException("Too many redirects while fetching destination.")
     }
 
+    private val CANVAS_USER_CONTENT_HOST_RE = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.canvas-user-content\\.com$")
+    private val INSCLOUDGATE_HOST_RE = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.inscloudgate\\.net$")
+    private val INSTRUCTURE_UPLOADS_HOST_RE = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.instructure-uploads\\.com$")
+    private val INSTRUCTURE_MEDIA_HOST_RE = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.instructuremedia\\.com$")
+    private val INSTRUCTURE_S3_HOST_RES = listOf(
+        Regex("^instructure-uploads[a-z0-9-]*\\.s3(?:-accelerate)?(?:\\.dualstack)?(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$"),
+        Regex("^inst-fs[a-z0-9-]*\\.s3(?:-accelerate)?(?:\\.dualstack)?(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$"),
+        Regex("^canvas-[a-z0-9-]*uploads[a-z0-9-]*\\.s3(?:-accelerate)?(?:\\.dualstack)?(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$"),
+        Regex("^notorious-prod[a-z0-9-]*\\.s3(?:-accelerate)?(?:\\.dualstack)?(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$")
+    )
+    private val S3_ENDPOINT_HOST_RE = Regex("^s3(?:-accelerate)?(?:\\.dualstack)?(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$")
+    private val INSTRUCTURE_S3_BUCKET_PATH_RE = Regex(
+        "^/(?:instructure-uploads|inst-fs|canvas-[a-z0-9-]*uploads|notorious-prod)[a-z0-9-]*/",
+        RegexOption.IGNORE_CASE
+    )
+    private val SAME_HOST_FILE_DOWNLOAD_PATH_RE =
+        Regex("^/(?:(?:courses|users|groups|accounts)/\\d+/)?files/\\d+/download$", RegexOption.IGNORE_CASE)
+
+    fun isAllowedCanvasFileCdnHost(rawHost: String, canvasHost: String): Boolean {
+        val host = rawHost.trim().lowercase(Locale.US)
+        if (host.isEmpty() || host.contains("..")) return false
+        val cleanCanvas = canvasHost.trim().lowercase(Locale.US)
+        if (cleanCanvas.isNotEmpty() && host == cleanCanvas) return true
+        if (CANVAS_USER_CONTENT_HOST_RE.matches(host)) return true
+        if (INSCLOUDGATE_HOST_RE.matches(host)) return true
+        if (INSTRUCTURE_UPLOADS_HOST_RE.matches(host)) return true
+        if (INSTRUCTURE_MEDIA_HOST_RE.matches(host)) return true
+        return INSTRUCTURE_S3_HOST_RES.any { it.matches(host) }
+    }
+
+    fun isAllowedCanvasFileCdnUrl(url: HttpUrl, canvasHost: String): Boolean {
+        if (!url.isHttps) return false
+        val host = url.host.lowercase(Locale.US)
+        if (isAllowedCanvasFileCdnHost(host, canvasHost)) return true
+        if (S3_ENDPOINT_HOST_RE.matches(host) && INSTRUCTURE_S3_BUCKET_PATH_RE.containsMatchIn(url.encodedPath)) {
+            return true
+        }
+        return false
+    }
+
+    fun redirectLeaksCanvasToken(url: HttpUrl, accessToken: String): Boolean {
+        val cleanToken = accessToken.removePrefix("Bearer ").removePrefix("bearer ").trim()
+        for (i in 0 until url.querySize) {
+            val key = url.queryParameterName(i).trim().lowercase(Locale.US)
+            val value = url.queryParameterValue(i).orEmpty()
+            if (key == "access_token" || key == "authorization") return true
+            if (cleanToken.isNotEmpty() && value.isNotEmpty()) {
+                if (value == cleanToken || (cleanToken.length >= 12 && value.contains(cleanToken))) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * Executes a Canvas file download request following up to [maxRedirects] HTTPS redirects
+     * strictly to the student's school Canvas host or allowlisted Instructure file-storage CDN hosts.
+     * Permanently strips Authorization and Cookie headers when following verifier hops or leaving
+     * [canvasHost], and blocks any non-allowlisted cross-domain redirect or token-leaking redirect.
+     */
+    fun executeCanvasFileDownloadWithSafeRedirects(
+        client: OkHttpClient,
+        initialRequest: Request,
+        canvasHost: String,
+        accessToken: String,
+        maxRedirects: Int = 5
+    ): Response {
+        validateSafeHttpsUrl(initialRequest.url).getOrElse {
+            throw IOException(it.message ?: "Unsafe Canvas file download URL.")
+        }
+        val cleanCanvasHost = canvasHost.trim().lowercase(Locale.US)
+        var currentRequest = initialRequest
+        var sendAuth = true
+
+        for (hop in 0..maxRedirects) {
+            val response = client.newCall(currentRequest).execute()
+            val code = response.code
+            if (code !in setOf(301, 302, 303, 307, 308)) {
+                return response
+            }
+            val location = response.header("Location")?.trim().orEmpty()
+            response.close()
+            if (location.isEmpty()) {
+                throw IOException("Canvas file redirect missing Location header.")
+            }
+            if (hop == maxRedirects) {
+                throw IOException("Too many redirects while downloading Canvas file.")
+            }
+            val nextUrl = currentRequest.url.resolve(location)
+                ?: throw IOException("Invalid Canvas file redirect target.")
+            validateSafeHttpsUrl(nextUrl).getOrElse {
+                throw IOException("Blocked redirect to unsafe destination: ${it.message}")
+            }
+            if (nextUrl.encodedPath.startsWith("/login", ignoreCase = true)) {
+                throw IOException("Canvas session unauthorized for this file. Open in Canvas instead.")
+            }
+            if (redirectLeaksCanvasToken(nextUrl, accessToken)) {
+                throw IOException("Blocked Canvas redirect carrying credentials in query parameters.")
+            }
+            if (!isAllowedCanvasFileCdnUrl(nextUrl, cleanCanvasHost)) {
+                throw IOException("Blocked cross-domain Canvas redirect to ${nextUrl.host}.")
+            }
+            val isSameCanvasHost = nextUrl.host.equals(cleanCanvasHost, ignoreCase = true)
+            val isSameHostDownload = isSameCanvasHost && SAME_HOST_FILE_DOWNLOAD_PATH_RE.matches(nextUrl.encodedPath)
+            val hasVerifier = !nextUrl.queryParameter("verifier").isNullOrBlank()
+            if (!isSameCanvasHost || !isSameHostDownload || hasVerifier) {
+                sendAuth = false
+            }
+            val builder = currentRequest.newBuilder().url(nextUrl)
+            if (!sendAuth) {
+                builder.removeHeader("Authorization")
+                builder.removeHeader("Cookie")
+            }
+            currentRequest = builder.build()
+        }
+        throw IOException("Too many redirects while downloading Canvas file.")
+    }
+
     private fun isPrivateOrLoopbackLiteral(host: String): Boolean {
         val cleaned = host.removePrefix("[").removeSuffix("]")
         val isIpLiteral = cleaned.all { it.isDigit() || it == '.' } || cleaned.contains(':')

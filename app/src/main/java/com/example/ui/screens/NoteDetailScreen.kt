@@ -240,7 +240,7 @@ fun NoteDetailScreen(
                             }
 
                             LiquidGlassIconButton(
-                                onClick = { showDeleteConfirm = true },
+                                onClick = onDelete,
                                 accentColor = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.testTag("note_detail_delete_icon_button")
                             ) {

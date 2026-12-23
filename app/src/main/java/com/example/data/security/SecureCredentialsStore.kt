@@ -40,7 +40,8 @@ data class AccountMetadata(
     val workspaceSyncedEventsCount: Int = 0,
     val workspaceSyncedTasksCount: Int = 0,
     val hiddenDueCourseIds: Set<String> = emptySet(),
-    val excludedGradeCourseIds: Set<String> = emptySet()
+    val excludedGradeCourseIds: Set<String> = emptySet(),
+    val sessionOnly: Boolean = false
 ) {
     val isConnected: Boolean
         get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
@@ -49,6 +50,7 @@ data class AccountMetadata(
 /**
  * Encrypts school Canvas access tokens using Android Keystore
  * AES-256-GCM before storing them in private SharedPreferences.
+ * In Session-Only Mode, tokens are held strictly in process memory and never persisted to disk.
  */
 class SecureCredentialsStore(context: Context) {
 
@@ -71,18 +73,39 @@ class SecureCredentialsStore(context: Context) {
         schoolHost: String,
         accessToken: String,
         studentName: String,
-        syncTimeMillis: Long
+        syncTimeMillis: Long,
+        sessionOnly: Boolean = false
     ) {
-        val encryptedToken = encryptSecret(accessToken)
-        prefs.edit()
-            .putString(KEY_MODE, ConnectionMode.CANVAS_API.name)
-            .putString(KEY_BASE_URL, baseUrl)
-            .putString(KEY_SCHOOL_HOST, schoolHost)
-            .putString(KEY_STUDENT_NAME, studentName)
-            .putString(KEY_SECRET_PAYLOAD, encryptedToken)
-            .putLong(KEY_LAST_SYNC, syncTimeMillis)
-            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
-            .apply()
+        if (sessionOnly) {
+            inMemorySession = InMemorySessionConnection(
+                baseUrl = baseUrl,
+                schoolHost = schoolHost,
+                accessToken = accessToken,
+                studentName = studentName,
+                lastSyncEpochMillis = syncTimeMillis
+            )
+            prefs.edit()
+                .remove(KEY_MODE)
+                .remove(KEY_BASE_URL)
+                .remove(KEY_SCHOOL_HOST)
+                .remove(KEY_STUDENT_NAME)
+                .remove(KEY_SECRET_PAYLOAD)
+                .remove(KEY_LAST_SYNC)
+                .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+                .apply()
+        } else {
+            inMemorySession = null
+            val encryptedToken = encryptSecret(accessToken)
+            prefs.edit()
+                .putString(KEY_MODE, ConnectionMode.CANVAS_API.name)
+                .putString(KEY_BASE_URL, baseUrl)
+                .putString(KEY_SCHOOL_HOST, schoolHost)
+                .putString(KEY_STUDENT_NAME, studentName)
+                .putString(KEY_SECRET_PAYLOAD, encryptedToken)
+                .putLong(KEY_LAST_SYNC, syncTimeMillis)
+                .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+                .apply()
+        }
         _metadata.value = readMetadata()
     }
 
@@ -92,6 +115,15 @@ class SecureCredentialsStore(context: Context) {
     }
 
     fun updateLastSync(syncTimeMillis: Long, studentName: String? = null) {
+        val activeSession = inMemorySession
+        if (activeSession != null) {
+            inMemorySession = activeSession.copy(
+                lastSyncEpochMillis = syncTimeMillis,
+                studentName = if (!studentName.isNullOrBlank()) studentName else activeSession.studentName
+            )
+            _metadata.value = readMetadata()
+            return
+        }
         val editor = prefs.edit().putLong(KEY_LAST_SYNC, syncTimeMillis)
         if (!studentName.isNullOrBlank()) {
             editor.putString(KEY_STUDENT_NAME, studentName)
@@ -266,6 +298,7 @@ class SecureCredentialsStore(context: Context) {
     }
 
     fun readSecret(): String? {
+        inMemorySession?.let { return it.accessToken }
         val payload = prefs.getString(KEY_SECRET_PAYLOAD, null) ?: return null
         return decryptSecret(payload)
     }
@@ -284,6 +317,7 @@ class SecureCredentialsStore(context: Context) {
     }
 
     fun clearConnection() {
+        inMemorySession = null
         prefs.edit()
             .remove(KEY_MODE)
             .remove(KEY_BASE_URL)
@@ -303,6 +337,7 @@ class SecureCredentialsStore(context: Context) {
      * signing out or switching Google accounts so the next user starts with a clean slate.
      */
     fun resetForAccountSwitch(newOwnerUid: String?) {
+        inMemorySession = null
         val editor = prefs.edit()
             .remove(KEY_MODE)
             .remove(KEY_BASE_URL)
@@ -338,15 +373,16 @@ class SecureCredentialsStore(context: Context) {
     }
 
     private fun readMetadata(): AccountMetadata {
+        val session = inMemorySession
         val modeName = prefs.getString(KEY_MODE, ConnectionMode.NONE.name)
-        val mode = runCatching { ConnectionMode.valueOf(modeName ?: ConnectionMode.NONE.name) }
+        val persistedMode = runCatching { ConnectionMode.valueOf(modeName ?: ConnectionMode.NONE.name) }
             .getOrDefault(ConnectionMode.NONE)
         return AccountMetadata(
-            mode = mode,
-            schoolHost = prefs.getString(KEY_SCHOOL_HOST, "") ?: "",
-            baseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
-            studentName = prefs.getString(KEY_STUDENT_NAME, "") ?: "",
-            lastSyncEpochMillis = prefs.getLong(KEY_LAST_SYNC, 0L),
+            mode = if (session != null) ConnectionMode.CANVAS_API else persistedMode,
+            schoolHost = session?.schoolHost ?: (prefs.getString(KEY_SCHOOL_HOST, "") ?: ""),
+            baseUrl = session?.baseUrl ?: (prefs.getString(KEY_BASE_URL, "") ?: ""),
+            studentName = session?.studentName ?: (prefs.getString(KEY_STUDENT_NAME, "") ?: ""),
+            lastSyncEpochMillis = session?.lastSyncEpochMillis ?: prefs.getLong(KEY_LAST_SYNC, 0L),
             showCompletedInToday = prefs.getBoolean(KEY_SHOW_COMPLETED, true),
             onboardingSkipped = prefs.getBoolean(KEY_ONBOARDING_SKIPPED, false),
             classRemindersEnabled = prefs.getBoolean(KEY_CLASS_REMINDERS_ENABLED, false),
@@ -364,7 +400,8 @@ class SecureCredentialsStore(context: Context) {
                 .toSet(),
             excludedGradeCourseIds = (prefs.getStringSet(KEY_EXCLUDED_GRADE_COURSE_IDS, emptySet()) ?: emptySet())
                 .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-                .toSet()
+                .toSet(),
+            sessionOnly = session != null
         )
     }
 
@@ -412,7 +449,18 @@ class SecureCredentialsStore(context: Context) {
         }.getOrNull()
     }
 
+    private data class InMemorySessionConnection(
+        val baseUrl: String,
+        val schoolHost: String,
+        val accessToken: String,
+        val studentName: String,
+        val lastSyncEpochMillis: Long
+    )
+
     companion object {
+        @Volatile
+        private var inMemorySession: InMemorySessionConnection? = null
+
         private const val PREFS_NAME = "duetoday_secure_account"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "duetoday_canvas_credential_key"
