@@ -15114,9 +15114,18 @@ html.swarm-scroll-locked #accessibility-modal-root {
   transform: none !important;
 }
 
-.swarm-page-clone .mobile-landing-bottom-dock,
-.swarm-page-clone .chapter-scroll-cue {
+.swarm-page-clone .mobile-landing-bottom-dock {
   display: none !important;
+}
+
+.swarm-page-clone .landing-morph-track {
+  height: auto !important;
+}
+
+.swarm-page-clone .landing-morph-stage {
+  position: relative !important;
+  height: auto !important;
+  overflow: visible !important;
 }
 
 .swarm-overlay-layer {
@@ -15428,7 +15437,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
 }
 
 /* ============================================================================
- * UNIFIED SCROLL-DRIVEN LANDING CHAPTER DECK (PHONE & DESKTOP)
+ * CONTINUOUS SCROLL-PROGRESS LANDING MORPH STAGE (DESKTOP & PHONE)
  * + COMPACT PHONE FOOTER (<= 719px ONLY)
  * ============================================================================ */
 
@@ -15447,92 +15456,28 @@ html.swarm-scroll-locked #accessibility-modal-root {
   display: none;
 }
 
-/* Smooth vertical directional chapter transitions (matching scroll direction) */
-@keyframes mobileChapterEnterNext {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 34px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes mobileChapterEnterPrev {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -34px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes desktopChapterEnterNext {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 44px, 0) scale(0.978);
-    filter: blur(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
-  }
-}
-
-@keyframes desktopChapterEnterPrev {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -44px, 0) scale(0.978);
-    filter: blur(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
-  }
-}
-
-@keyframes chapterCardRiseNext {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes chapterCardRisePrev {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -14px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes chapterScrollCueBob {
-  0%, 100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, 3.5px, 0);
-  }
-}
-
-/* Unified chapter visibility & subtle chapter mood glow (phone + desktop) */
-.landing-shell.is-landing-deck {
+/* Continuous scroll-morph shell & sticky viewport stage */
+.landing-shell.is-landing-morph {
+  padding-bottom: 0;
   transition: background-image 0.55s ease;
 }
 
-.landing-shell.is-landing-deck[data-active-chapter="overview"] {
+.landing-shell.is-landing-morph .landing-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+}
+
+.landing-shell.is-landing-morph .landing-inner {
+  max-width: none;
+  width: 100%;
+  padding: 0;
+  gap: 0;
+}
+
+.landing-shell.is-landing-morph[data-active-chapter="overview"] {
   background-image: radial-gradient(
     ellipse 86% 420px at 50% -90px,
     color-mix(in srgb, var(--primary) 9%, transparent),
@@ -15540,7 +15485,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   );
 }
 
-.landing-shell.is-landing-deck[data-active-chapter="features"] {
+.landing-shell.is-landing-morph[data-active-chapter="features"] {
   background-image: radial-gradient(
     ellipse 82% 420px at 38% -80px,
     color-mix(in srgb, var(--secondary, var(--primary)) 10%, transparent),
@@ -15548,7 +15493,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   );
 }
 
-.landing-shell.is-landing-deck[data-active-chapter="setup"] {
+.landing-shell.is-landing-morph[data-active-chapter="setup"] {
   background-image: radial-gradient(
     ellipse 84% 420px at 62% -80px,
     color-mix(in srgb, var(--tertiary, var(--primary)) 10%, transparent),
@@ -15556,7 +15501,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   );
 }
 
-.landing-shell.is-landing-deck[data-active-chapter="get-app"] {
+.landing-shell.is-landing-morph[data-active-chapter="get-app"] {
   background-image: radial-gradient(
     ellipse 86% 420px at 50% -70px,
     color-mix(in srgb, var(--primary) 11%, transparent),
@@ -15564,7 +15509,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   );
 }
 
-.landing-shell.is-landing-deck[data-active-chapter="faq"] {
+.landing-shell.is-landing-morph[data-active-chapter="faq"] {
   background-image: radial-gradient(
     ellipse 80% 380px at 50% -90px,
     color-mix(in srgb, var(--secondary, var(--primary)) 8%, transparent),
@@ -15572,167 +15517,94 @@ html.swarm-scroll-locked #accessibility-modal-root {
   );
 }
 
-.landing-shell.is-landing-deck [data-mobile-chapter-active="false"] {
-  display: none !important;
+.landing-morph-track {
+  position: relative;
+  width: 100%;
 }
 
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"] {
+.landing-morph-stage {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+  contain: layout style;
+}
+
+.landing-morph-scene {
+  position: absolute;
+  inset: 0;
+  padding-top: var(--morph-stage-top, 84px);
+  padding-bottom: var(--morph-stage-bottom, 92px);
+  padding-left: calc(20px + var(--safe-left));
+  padding-right: calc(20px + var(--safe-right));
+  overflow: hidden;
+  transform-origin: 50% 42%;
+  will-change: transform, opacity, clip-path;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: none !important;
+}
+
+.landing-morph-scene.scroll-reveal.sr-pending {
+  display: none !important;
+  transform: none;
+}
+
+.landing-morph-sheet {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.landing-morph-sheet > .landing-section + .landing-section {
+  padding-top: 40px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Ensure scroll-interpolated visual & copy layers never lag behind RAF lerp */
+.landing-morph-sheet :is(
+  .hero-preview-window,
+  .feature-grid,
+  .motion-showcase-stage,
+  .workflow-grid,
+  .canvas-walkthrough-grid,
+  .platform-grid,
+  .changelog-grid,
+  .faq-list,
+  .closing-cta-card
+) {
+  transform-origin: 50% 46%;
+  will-change: transform, opacity, clip-path;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.landing-morph-sheet :is(
+  .hero-copy,
+  .hero-trust-strip,
+  .section-intro
+) {
   will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-next {
-  animation: mobileChapterEnterNext 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-prev {
-  animation: mobileChapterEnterPrev 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Choreographed inner card cascade on chapter transitions */
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-next :is(
-  .hero-copy,
-  .hero-preview-window,
-  .hero-trust-strip,
-  .feature-card,
-  .showcase-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .changelog-card,
-  .faq-item,
-  .closing-cta-card
-) {
-  animation: chapterCardRiseNext 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-prev :is(
-  .hero-copy,
-  .hero-preview-window,
-  .hero-trust-strip,
-  .feature-card,
-  .showcase-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .changelog-card,
-  .faq-item,
-  .closing-cta-card
-) {
-  animation: chapterCardRisePrev 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-  .feature-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .faq-item,
-  .changelog-card
-):nth-child(2) {
-  animation-delay: 45ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-  .feature-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .faq-item,
-  .changelog-card
-):nth-child(3) {
-  animation-delay: 90ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-  .feature-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .faq-item,
-  .changelog-card
-):nth-child(4) {
-  animation-delay: 135ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-  .feature-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .faq-item,
-  .changelog-card
-):nth-child(5) {
-  animation-delay: 180ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-  .feature-card,
-  .workflow-step,
-  .walkthrough-step,
-  .platform-card,
-  .faq-item,
-  .changelog-card
-):nth-child(n + 6) {
-  animation-delay: 220ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) .hero-preview-window {
-  animation-delay: 75ms;
-}
-
-.landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) .hero-trust-strip {
-  animation-delay: 130ms;
-}
-
-/* Gentle inline scroll cue at the end of Chapters 1-4 */
-.chapter-scroll-cue {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  align-self: center;
-  margin: 4px auto 0;
-  padding: 8px 16px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--outline) 78%, transparent);
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  color: var(--muted);
-  font-family: var(--font-display);
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  cursor: pointer;
-  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
-}
-
-.chapter-scroll-cue[hidden] {
-  display: none !important;
-}
-
-.chapter-scroll-cue:hover {
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  transform: translate3d(0, 1px, 0);
-}
-
-.chapter-scroll-cue:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 3px;
-}
-
-.chapter-scroll-cue-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--primary);
-  animation: chapterScrollCueBob 2.1s ease-in-out infinite;
-}
-
+/* Minimal floating progress indicator & continuous progress rail */
 .mobile-chapter-bar[hidden] {
   display: none !important;
+}
+
+.mobile-chapter-bar {
+  position: relative;
+  overflow: hidden;
 }
 
 .mobile-chapter-dots {
@@ -15751,7 +15623,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
   background: transparent;
   cursor: pointer;
   color: var(--muted);
-  transition: color 0.18s ease, background-color 0.2s ease, transform 0.16s ease;
+  transition: color 0.18s ease, background-color 0.2s ease;
 }
 
 .mobile-chapter-dot:focus-visible {
@@ -15765,34 +15637,44 @@ html.swarm-scroll-locked #accessibility-modal-root {
   height: 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--muted) 45%, transparent);
-  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, transform 0.2s ease;
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, transform 0.2s ease;
 }
 
 .mobile-chapter-dot.is-active .mobile-chapter-dot-pill {
   background: var(--primary);
 }
 
+.morph-progress-rail {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--outline) 45%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.morph-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
 /* ============================================================================
- * DESKTOP SCROLL-DRIVEN CHAPTER EXPERIENCE (>= 720px)
- * Minimal Floating Liquid-Glass Progress Pills + Full 3-Col Footer Preserved
+ * DESKTOP FLOATING PROGRESS INDICATOR (>= 720px)
+ * Full 3-Column Editorial Footer Preserved
  * ============================================================================ */
 @media (min-width: 720px) {
-  .landing-shell.is-landing-deck {
-    padding-bottom: 112px;
-  }
-
-  .landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-next {
-    animation: desktopChapterEnterNext 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-prev {
-    animation: desktopChapterEnterPrev 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
   .landing-shell.is-landing-deck .mobile-landing-bottom-dock {
     position: fixed;
     left: 50%;
-    bottom: 20px;
+    bottom: 18px;
     transform: translateX(-50%);
     z-index: 45;
     display: flex;
@@ -15806,8 +15688,8 @@ html.swarm-scroll-locked #accessibility-modal-root {
     pointer-events: auto;
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    padding: 6px 10px;
+    gap: 6px;
+    padding: 6px 10px 8px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--surface) 80%, transparent);
     border: 1px solid color-mix(in srgb, var(--lg-rim-border, var(--outline)) 85%, transparent);
@@ -15857,42 +15739,26 @@ html.swarm-scroll-locked #accessibility-modal-root {
     display: inline;
   }
 
-  .landing-shell.is-landing-deck .chapter-dock-hint {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px 9px 3px 10px;
-    margin-left: 2px;
-    border-left: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--muted);
-    white-space: nowrap;
-    opacity: 0.85;
-  }
-
   .landing-shell.is-landing-deck .mobile-sticky-cta {
     display: none !important;
   }
 }
 
-@media (min-width: 720px) and (max-width: 860px) {
-  .landing-shell.is-landing-deck .chapter-dock-hint {
-    display: none;
-  }
-}
-
 /* ============================================================================
- * PHONE SCROLL-DRIVEN CHAPTER EXPERIENCE & COMPACT FOOTER (<= 719px)
- * Minimal Progress Dots (No Next/Prev Bar) + Compact Sticky CTA + Pill Footer
+ * PHONE FLOATING PROGRESS INDICATOR & COMPACT FOOTER (<= 719px)
  * ============================================================================ */
 @media (max-width: 719px) {
-  .landing-shell.is-mobile-deck {
-    padding-bottom: calc(134px + var(--safe-bottom));
+  .landing-morph-scene {
+    padding-left: calc(14px + var(--safe-left));
+    padding-right: calc(14px + var(--safe-right));
   }
 
-  .landing-shell.is-mobile-deck .landing-inner {
-    gap: 20px;
+  .landing-morph-sheet {
+    gap: 28px;
+  }
+
+  .landing-morph-sheet > .landing-section + .landing-section {
+    padding-top: 24px;
   }
 
   .mobile-landing-bottom-dock {
@@ -15916,7 +15782,7 @@ html.swarm-scroll-locked #accessibility-modal-root {
     width: fit-content;
     max-width: calc(100% - 24px);
     margin: 0 auto 8px;
-    padding: 6px 14px;
+    padding: 6px 14px 8px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--surface) 86%, transparent);
     border: 1px solid var(--outline);
@@ -15964,14 +15830,8 @@ html.swarm-scroll-locked #accessibility-modal-root {
     background: var(--primary);
   }
 
-  .chapter-pill-label,
-  .chapter-dock-hint {
+  .chapter-pill-label {
     display: none;
-  }
-
-  .chapter-scroll-cue {
-    font-size: 12px;
-    padding: 7px 14px;
   }
 
   .mobile-landing-bottom-dock .mobile-sticky-cta {
@@ -16078,27 +15938,35 @@ html.swarm-scroll-locked #accessibility-modal-root {
   }
 }
 
+/* Reduced motion: clean non-animated stacked layout */
 @media (prefers-reduced-motion: reduce) {
-  .landing-shell.is-landing-deck {
+  .landing-shell.is-landing-morph {
     transition: none !important;
   }
 
-  .landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-next,
-  .landing-shell.is-landing-deck [data-mobile-chapter-active="true"].mobile-chapter-enter-prev,
-  .landing-shell.is-landing-deck [data-mobile-chapter-active="true"]:is(.mobile-chapter-enter-next, .mobile-chapter-enter-prev) :is(
-    .hero-copy,
-    .hero-preview-window,
-    .hero-trust-strip,
-    .feature-card,
-    .showcase-card,
-    .workflow-step,
-    .walkthrough-step,
-    .platform-card,
-    .changelog-card,
-    .faq-item,
-    .closing-cta-card
-  ),
-  .chapter-scroll-cue-icon {
-    animation: none !important;
+  .landing-morph-track {
+    height: auto !important;
+  }
+
+  .landing-morph-stage {
+    position: static !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .landing-morph-scene {
+    position: static !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+    clip-path: none !important;
+    pointer-events: auto !important;
+    padding: 0 !important;
+  }
+
+  .landing-morph-sheet,
+  .landing-morph-sheet * {
+    transform: none !important;
+    clip-path: none !important;
   }
 }

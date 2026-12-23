@@ -6,13 +6,12 @@ import path from 'node:path';
 import {
   MOBILE_DECK_BREAKPOINT_PX,
   MOBILE_LANDING_CHAPTERS,
-  DEFAULT_CHAPTER_COOLDOWN_MS,
-  DEFAULT_WHEEL_EDGE_THRESHOLD_PX,
+  DEFAULT_LERP_FACTOR,
   clampChapterIndex,
   resolveMobileChapterIndex,
-  evaluateSwipeGesture,
-  evaluateWheelChapterStep,
-  evaluateTouchChapterStep,
+  stepLerpProgress,
+  buildScrollMorphLayout,
+  evaluateScrollMorphState,
   attachMobileLandingDeck
 } from '../web/js/mobile-landing-deck.js';
 
@@ -20,6 +19,18 @@ function createFakeElement(tag, props = {}, ...children) {
   const attrs = new Map();
   const classes = new Set((props.className || '').split(/\s+/).filter(Boolean));
   const listeners = new Map();
+  const cssVars = new Map();
+  const style = {
+    transform: '',
+    opacity: '',
+    clipPath: '',
+    visibility: '',
+    pointerEvents: '',
+    zIndex: '',
+    height: '',
+    setProperty: (k, v) => cssVars.set(k, String(v)),
+    getPropertyValue: (k) => cssVars.get(k) || ''
+  };
   const node = {
     tagName: String(tag || 'div').toUpperCase(),
     dataset: { ...(props.dataset || {}) },
@@ -29,7 +40,10 @@ function createFakeElement(tag, props = {}, ...children) {
     parentNode: null,
     textContent: '',
     children: [],
-    offsetWidth: 360,
+    style,
+    offsetWidth: 1080,
+    offsetHeight: 720,
+    scrollHeight: 720,
     classList: {
       add: (...c) => c.forEach((x) => classes.add(x)),
       remove: (...c) => c.forEach((x) => classes.delete(x)),
@@ -47,21 +61,41 @@ function createFakeElement(tag, props = {}, ...children) {
     setAttribute: (k, v) => attrs.set(k, String(v)),
     getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
     removeAttribute: (k) => attrs.delete(k),
-    addEventListener: (type, fn) => {
+    addEventListener: (type, fn, opts) => {
       if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
+      listeners.get(type).add({ fn, opts });
     },
     removeEventListener: (type, fn) => {
-      listeners.get(type)?.delete(fn);
+      const set = listeners.get(type);
+      if (!set) return;
+      for (const entry of set) {
+        if (entry.fn === fn) set.delete(entry);
+      }
     },
     dispatch: (type, event = {}) => {
-      for (const fn of listeners.get(type) || []) fn(event);
+      for (const entry of listeners.get(type) || []) entry.fn(event);
     },
     appendChild: (child) => {
       if (child && typeof child === 'object') {
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          const oldIdx = child.parentNode.children.indexOf(child);
+          if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+        }
         child.parentNode = node;
         node.children.push(child);
       }
+      return child;
+    },
+    insertBefore: (child, ref) => {
+      if (!child || typeof child !== 'object') return child;
+      if (child.parentNode && Array.isArray(child.parentNode.children)) {
+        const oldIdx = child.parentNode.children.indexOf(child);
+        if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+      }
+      child.parentNode = node;
+      const idx = ref ? node.children.indexOf(ref) : -1;
+      if (idx >= 0) node.children.splice(idx, 0, child);
+      else node.children.push(child);
       return child;
     },
     remove: () => {
@@ -82,21 +116,18 @@ function createFakeElement(tag, props = {}, ...children) {
     },
     querySelectorAll: (selector) => {
       const results = [];
+      const selectors = String(selector)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const matchesOne = (el, sel) => {
+        if (sel === '[data-mobile-chapter]') return Boolean(el.dataset?.mobileChapter);
+        if (sel.startsWith('.')) return el.classList?.contains(sel.slice(1));
+        return false;
+      };
       const walk = (cur) => {
         for (const ch of cur.children || []) {
-          if (selector === '[data-mobile-chapter]' && ch.dataset?.mobileChapter) {
-            results.push(ch);
-          } else if (
-            selector.includes('.sr-pending') &&
-            (ch.classList?.contains('sr-pending') ||
-              ch.classList?.contains('sr-animating') ||
-              ch.classList?.contains('stagger-item'))
-          ) {
-            results.push(ch);
-          } else if (
-            selector.includes('mobile-chapter-enter-next') &&
-            (ch.classList?.contains('mobile-chapter-enter-next') || ch.classList?.contains('mobile-chapter-enter-prev'))
-          ) {
+          if (selectors.some((sel) => matchesOne(ch, sel))) {
             results.push(ch);
           }
           walk(ch);
@@ -122,14 +153,13 @@ function createFakeElement(tag, props = {}, ...children) {
     if (typeof child === 'string' || typeof child === 'number') {
       node.textContent += String(child);
     } else if (child && typeof child === 'object') {
-      child.parentNode = node;
-      node.children.push(child);
+      node.appendChild(child);
     }
   }
   return node;
 }
 
-test('Mobile landing chapter mapping covers all landing section anchors and clamps bounds', () => {
+test('Landing chapter mapping covers all landing section anchors and clamps bounds', () => {
   assert.equal(MOBILE_LANDING_CHAPTERS.length, 5);
   assert.equal(MOBILE_DECK_BREAKPOINT_PX, 719);
 
@@ -148,319 +178,274 @@ test('Mobile landing chapter mapping covers all landing section anchors and clam
   assert.equal(clampChapterIndex(NaN), 0);
 });
 
-test('Swipe gesture evaluator requires deliberate horizontal intent and ignores vertical scroll or jitter', () => {
-  assert.equal(evaluateSwipeGesture(-70, 12), 'next');
-  assert.equal(evaluateSwipeGesture(72, -10), 'prev');
-  assert.equal(evaluateSwipeGesture(-30, 0), null, 'short horizontal jitter must be ignored');
-  assert.equal(evaluateSwipeGesture(-60, 80), null, 'vertical scroll must not flip chapters');
-  assert.equal(evaluateSwipeGesture(55, 50), null, 'diagonal scroll must not flip chapters');
+test('stepLerpProgress smooths scroll progress toward target in both directions and settles cleanly', () => {
+  assert.equal(DEFAULT_LERP_FACTOR, 0.12);
+
+  let current = 0;
+  let settled = false;
+  let steps = 0;
+  while (!settled && steps < 200) {
+    const res = stepLerpProgress(current, 0.5, { dtMs: 16.6667 });
+    assert.ok(res.value > current, 'progress must advance smoothly toward target');
+    assert.ok(res.value <= 0.5, 'progress must never overshoot target');
+    current = res.value;
+    settled = res.settled;
+    steps += 1;
+  }
+  assert.equal(settled, true, 'lerp loop must stop once settled');
+  assert.equal(current, 0.5);
+
+  // Reversing back toward 0 works smoothly too
+  const backStep = stepLerpProgress(0.5, 0.1, { dtMs: 16.6667 });
+  assert.ok(backStep.value < 0.5 && backStep.value > 0.1);
+  assert.equal(backStep.settled, false);
 });
 
-test('evaluateWheelChapterStep scrolls freely inside chapters, flips at edges, and absorbs trackpad inertia tails', () => {
-  // Mid-chapter scrolling stays untouched and resets accumulation
-  const mid = evaluateWheelChapterStep({
-    deltaY: 120,
-    scrollY: 200,
-    maxScrollY: 800,
-    now: 1000,
-    lastFlipAt: -Infinity,
-    edgeAccum: 40
+test('evaluateScrollMorphState interpolates visuals and staggered text continuously and reversibly with zero hard cuts', () => {
+  const layout = buildScrollMorphLayout({
+    viewportHeight: 800,
+    topOffset: 80,
+    bottomReserve: 90,
+    sectionHeights: [600, 1400, 1100, 1000, 950],
+    morphSpanPx: 600
   });
-  assert.equal(mid.action, null);
-  assert.equal(mid.edgeAccum, 0);
-  assert.equal(mid.absorbedTail, false);
 
-  // At bottom edge: accumulates until threshold is crossed
-  const edge1 = evaluateWheelChapterStep({
-    deltaY: 50,
-    scrollY: 800,
-    maxScrollY: 800,
-    now: 1100,
-    lastFlipAt: -Infinity,
-    edgeAccum: 0
-  });
-  assert.equal(edge1.action, null);
-  assert.equal(edge1.edgeAccum, 50);
+  assert.equal(layout.segments.length, 5);
+  assert.ok(layout.trackHeight > layout.maxScroll);
+  assert.equal(layout.segments[0].panSpan, 0, 'short hero fits in viewport with zero pan');
+  assert.ok(layout.segments[1].panSpan > 500, 'tall Features chapter gets full internal pan span');
 
-  const edge2 = evaluateWheelChapterStep({
-    deltaY: DEFAULT_WHEEL_EDGE_THRESHOLD_PX - 40,
-    scrollY: 800,
-    maxScrollY: 800,
-    now: 1130,
-    lastFlipAt: -Infinity,
-    edgeAccum: edge1.edgeAccum,
-    lastWheelAt: 1100
-  });
-  assert.equal(edge2.action, 'next');
-  assert.equal(edge2.inCooldown, true);
-  assert.ok(edge2.tailLatch, 'flip sets inertia tail latch');
+  // At scroll 0: Chapter 0 fully visible and interactive, Chapter 1 hidden
+  const start = evaluateScrollMorphState(0, layout);
+  assert.equal(start.activeIndex, 0);
+  assert.equal(start.morphPair, null);
+  assert.equal(start.scenes[0].visible, true);
+  assert.equal(start.scenes[0].opacity, 1);
+  assert.equal(start.scenes[0].visualScale, 1);
+  assert.equal(start.scenes[1].visible, false);
 
-  // Immediate inertia tail ticks during & right after cooldown are absorbed (no double-skip)
-  const tail1 = evaluateWheelChapterStep({
-    deltaY: 32,
-    scrollY: 0,
-    maxScrollY: 0,
-    now: 1200,
-    lastFlipAt: 1130,
-    tailLatch: edge2.tailLatch
-  });
-  assert.equal(tail1.action, null);
-  assert.equal(tail1.absorbedTail, true);
+  // Halfway through morph between Chapter 0 and Chapter 1 (t = 0.5)
+  const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.5;
+  const midProgress = midMorphY / layout.maxScroll;
+  const mid = evaluateScrollMorphState(midProgress, layout);
 
-  const tailAfterCooldown = evaluateWheelChapterStep({
-    deltaY: 12,
-    scrollY: 0,
-    maxScrollY: 0,
-    now: 1130 + DEFAULT_CHAPTER_COOLDOWN_MS + 40,
-    lastFlipAt: 1130,
-    tailLatch: { dir: 1, lastAt: 1130 + DEFAULT_CHAPTER_COOLDOWN_MS + 24, refAbs: 18 }
-  });
-  assert.equal(tailAfterCooldown.action, null);
-  assert.equal(tailAfterCooldown.absorbedTail, true);
+  assert.ok(mid.morphPair, 'halfway point must be inside an active morph pair');
+  assert.equal(mid.morphPair.from, 0);
+  assert.equal(mid.morphPair.to, 1);
+  assert.equal(mid.scenes[0].visible, true, 'outgoing scene stays visible at halfway state');
+  assert.equal(mid.scenes[1].visible, true, 'incoming scene is simultaneously visible at halfway state');
+  assert.ok(mid.scenes[0].visualOpacity > 0.1 && mid.scenes[0].visualOpacity < 0.9);
+  assert.ok(mid.scenes[1].visualOpacity > 0.1 && mid.scenes[1].visualOpacity < 0.9);
+  assert.ok(mid.scenes[0].visualScale < 1, 'outgoing visual scales down during morph');
+  assert.ok(mid.scenes[1].visualScale < 1 && mid.scenes[1].visualScale > 0.88, 'incoming visual scales up during morph');
+  assert.ok(mid.scenes[0].visualClipBottom > 20 && mid.scenes[0].visualClipBottom < 80, 'outgoing visual clips smoothly');
+  assert.ok(mid.scenes[1].visualClipTop > 20 && mid.scenes[1].visualClipTop < 80, 'incoming visual unclips smoothly');
+  assert.ok(mid.scenes[0].copyOpacity < mid.scenes[0].visualOpacity, 'outgoing copy leads visual slightly');
+  assert.ok(mid.scenes[1].copyOpacity < mid.scenes[1].visualOpacity, 'incoming copy trails visual slightly');
 
-  // After a deliberate pause past cooldown, scrolling up at top edge flips to prev
-  const backUp = evaluateWheelChapterStep({
-    deltaY: -100,
-    scrollY: 0,
-    maxScrollY: 600,
-    now: 3500,
-    lastFlipAt: 1130,
-    tailLatch: tailAfterCooldown.tailLatch
-  });
-  assert.equal(backUp.action, 'prev');
+  // Scrolling inside tall Chapter 1 pans smoothly from 0 to panSpan
+  const midPanY = layout.segments[1].panStartY + layout.segments[1].panSpan * 0.5;
+  const midPan = evaluateScrollMorphState(midPanY / layout.maxScroll, layout);
+  assert.equal(midPan.activeIndex, 1);
+  assert.equal(midPan.morphPair, null);
+  assert.ok(Math.abs(midPan.scenes[1].panY - layout.segments[1].panSpan * 0.5) < 1);
 
-  // Predominantly horizontal wheel gestures do not trigger chapter switches
-  const horiz = evaluateWheelChapterStep({
-    deltaX: 140,
-    deltaY: 20,
-    scrollY: 0,
-    maxScrollY: 0,
-    now: 5000,
-    lastFlipAt: -Infinity
-  });
-  assert.equal(horiz.action, null);
+  // Scrolling back to exact halfway state reproduces identical values (100% reversible)
+  const reversedMid = evaluateScrollMorphState(midProgress, layout);
+  assert.deepEqual(reversedMid, mid);
+
+  // At scroll 100%: Chapter 4 (FAQ + Footer) rests at its bottom pan
+  const end = evaluateScrollMorphState(1, layout);
+  assert.equal(end.activeIndex, 4);
+  assert.equal(end.scenes[4].visible, true);
+  assert.equal(end.scenes[4].opacity, 1);
+  assert.equal(end.scenes[4].panY, layout.segments[4].panSpan);
 });
 
-test('evaluateTouchChapterStep flips only on vertical edge swipes and enforces cooldown', () => {
-  // Swiping up inside a tall chapter (startScrollY not at bottom) must scroll normally, not flip
-  assert.equal(
-    evaluateTouchChapterStep({
-      dx: 4,
-      dy: -65,
-      startScrollY: 120,
-      endScrollY: 420,
-      maxScrollY: 600,
-      now: 1000,
-      lastFlipAt: -Infinity
-    }),
-    null
-  );
-
-  // Swiping up while already at bottom edge -> next chapter
-  assert.equal(
-    evaluateTouchChapterStep({
-      dx: -6,
-      dy: -54,
-      startScrollY: 598,
-      endScrollY: 600,
-      maxScrollY: 600,
-      now: 1000,
-      lastFlipAt: -Infinity
-    }),
-    'next'
-  );
-
-  // Cooldown prevents immediate double-skip
-  assert.equal(
-    evaluateTouchChapterStep({
-      dx: 0,
-      dy: -60,
-      startScrollY: 0,
-      endScrollY: 0,
-      maxScrollY: 0,
-      now: 1250,
-      lastFlipAt: 1000
-    }),
-    null
-  );
-
-  // Swiping down at top edge after cooldown -> previous chapter
-  assert.equal(
-    evaluateTouchChapterStep({
-      dx: 5,
-      dy: 52,
-      startScrollY: 0,
-      endScrollY: 0,
-      maxScrollY: 400,
-      now: 2000,
-      lastFlipAt: 1000
-    }),
-    'prev'
-  );
-
-  // Small jitter or horizontal drag ignored
-  assert.equal(
-    evaluateTouchChapterStep({
-      dx: 80,
-      dy: -40,
-      startScrollY: 0,
-      endScrollY: 0,
-      maxScrollY: 0,
-      now: 3000,
-      lastFlipAt: -Infinity
-    }),
-    null
-  );
-});
-
-test('attachMobileLandingDeck powers both phone and desktop scroll-driven chapters, keyboard nav, reduced motion, and subpage disable', () => {
+test('attachMobileLandingDeck uses passive scroll + RAF lerp (never wheel/touch preventDefault), supports desktop & phone, subpages, and reduced-motion stacked layout', () => {
   const prevWindow = globalThis.window;
   let reducedMotion = false;
-  let mobileMatches = true;
-  let mqlChangeHandler = null;
+  let mobileMatches = false;
+  let mobileMqlHandler = null;
+  let reducedMqlHandler = null;
   const windowListeners = new Map();
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const scrollToCalls = [];
 
   globalThis.window = {
-    innerWidth: 390,
-    innerHeight: 844,
+    innerWidth: 1280,
+    innerHeight: 800,
     scrollY: 0,
-    addEventListener: (type, fn) => {
+    scrollTo: (arg1, arg2) => {
+      const top = typeof arg1 === 'object' ? arg1.top : arg2;
+      scrollToCalls.push(top);
+      globalThis.window.scrollY = top;
+    },
+    requestAnimationFrame: (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      rafQueue.delete(id);
+    },
+    addEventListener: (type, fn, opts) => {
       if (!windowListeners.has(type)) windowListeners.set(type, new Set());
-      windowListeners.get(type).add(fn);
+      windowListeners.get(type).add({ fn, opts });
     },
     removeEventListener: (type, fn) => {
-      windowListeners.get(type)?.delete(fn);
+      const set = windowListeners.get(type);
+      if (!set) return;
+      for (const entry of set) {
+        if (entry.fn === fn) set.delete(entry);
+      }
     },
     dispatch: (type, event = {}) => {
-      for (const fn of windowListeners.get(type) || []) fn(event);
+      for (const entry of windowListeners.get(type) || []) entry.fn(event);
     },
     matchMedia: (query) => {
       if (query.includes('prefers-reduced-motion')) {
-        return { matches: reducedMotion };
+        return {
+          get matches() { return reducedMotion; },
+          addEventListener: (_evt, fn) => { reducedMqlHandler = fn; },
+          removeEventListener: () => { reducedMqlHandler = null; }
+        };
       }
       return {
         get matches() { return mobileMatches; },
-        addEventListener: (_evt, fn) => { mqlChangeHandler = fn; },
-        removeEventListener: () => { mqlChangeHandler = null; }
+        addEventListener: (_evt, fn) => { mobileMqlHandler = fn; },
+        removeEventListener: () => { mobileMqlHandler = null; }
       };
     }
   };
 
+  const flushRafFrames = (maxFrames = 180) => {
+    let ran = 0;
+    let t = 16.6667;
+    while (rafQueue.size > 0 && ran < maxFrames) {
+      const entries = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of entries) {
+        cb(t);
+      }
+      t += 16.6667;
+      ran += 1;
+    }
+    return ran;
+  };
+
   try {
-    const shellEl = createFakeElement('div', { className: 'landing-shell' });
+    // Match real landing.js order: shellEl starts off-DOM (isConnected: false) before mount
+    const shellEl = createFakeElement('div', { className: 'landing-shell', isConnected: false });
     const mainEl = createFakeElement('main', { className: 'landing-inner' });
-    const sections = MOBILE_LANDING_CHAPTERS.map((ch) => {
-      const sec = createFakeElement('section', { className: 'sr-pending', dataset: { mobileChapter: ch.id } });
+    MOBILE_LANDING_CHAPTERS.forEach((ch) => {
+      const copyEl = createFakeElement('div', { className: ch.id === 'overview' ? 'hero-copy' : 'section-intro' });
+      const visualEl = createFakeElement('div', { className: ch.id === 'overview' ? 'hero-preview-window' : 'feature-grid' });
+      const sec = createFakeElement(
+        'section',
+        { className: 'sr-pending', dataset: { mobileChapter: ch.id } },
+        copyEl,
+        visualEl
+      );
       mainEl.appendChild(sec);
-      return sec;
     });
 
-    let scrollTopCount = 0;
     const deck = attachMobileLandingDeck({
       shellEl,
       mainEl,
-      elFn: createFakeElement,
-      iconFn: (name) => createFakeElement('span', { dataset: { icon: name } }),
-      onScrollTop: () => { scrollTopCount += 1; }
+      elFn: createFakeElement
     });
 
-    assert.equal(deck.isActive(), true);
+    assert.equal(deck.isActive(), true, 'must initialize cleanly while shellEl is off-DOM');
     assert.equal(shellEl.classList.contains('is-landing-deck'), true);
+    assert.equal(shellEl.classList.contains('is-landing-morph'), true);
+    assert.equal(shellEl.classList.contains('is-mobile-deck'), false);
+
+    // Simulate landing.js appending shellEl into #app-root, then first RAF measuring real heights
+    shellEl.isConnected = true;
+    flushRafFrames(5);
+    assert.equal(deck.isActive(), true);
+
+    // Must never attach wheel or touch chapter-flip listeners
+    assert.equal(windowListeners.get('wheel')?.size || 0, 0, 'must not intercept wheel scrolling');
+    assert.equal(windowListeners.get('touchstart')?.size || 0, 0, 'must not intercept touch scrolling');
+    const scrollEntries = Array.from(windowListeners.get('scroll') || []);
+    assert.equal(scrollEntries.length, 1);
+    assert.equal(scrollEntries[0].opts?.passive, true, 'scroll listener must be passive');
+
+    // Continuous scroll midway between Overview & Features smoothly lerps and stops RAF when settled
+    const layout = deck.getLayout();
+    assert.ok(layout && layout.maxScroll > 0);
+    const midMorphY = layout.segments[0].morphStartY + layout.segments[0].morphSpan * 0.5;
+    globalThis.window.scrollY = midMorphY;
+    globalThis.window.dispatch('scroll');
+    assert.ok(rafQueue.size > 0, 'scroll schedules RAF lerp');
+
+    const framesUsed = flushRafFrames();
+    assert.ok(framesUsed > 1 && framesUsed < 180, 'lerp runs smoothly and stops when settled');
+    assert.equal(rafQueue.size, 0, 'RAF loop must stop once settled');
+    assert.ok(Math.abs(deck.getProgress() - midMorphY / layout.maxScroll) < 0.001);
+
+    // Verify intermediate morph styles are applied to both outgoing and incoming scenes
+    const scenes = mainEl.querySelectorAll('.landing-morph-scene');
+    assert.equal(scenes.length, 5);
+    assert.equal(scenes[0].getAttribute('data-morph-visible'), 'true');
+    assert.equal(scenes[1].getAttribute('data-morph-visible'), 'true');
+    assert.ok(Number(scenes[0].style.opacity) > 0 && Number(scenes[0].style.opacity) < 1);
+    assert.ok(Number(scenes[1].style.opacity) > 0 && Number(scenes[1].style.opacity) < 1);
+
+    // Phone resize keeps continuous morph active and sets .is-mobile-deck
+    mobileMatches = true;
+    globalThis.window.innerWidth = 390;
+    mobileMqlHandler?.();
+    flushRafFrames();
+    assert.equal(deck.isActive(), true);
     assert.equal(shellEl.classList.contains('is-mobile-deck'), true);
-    assert.equal(shellEl.dataset.activeChapter, 'overview');
-    assert.equal(sections[0].getAttribute('data-mobile-chapter-active'), 'true');
-    assert.equal(sections[1].getAttribute('data-mobile-chapter-active'), 'false');
-    assert.equal(sections[0].classList.contains('sr-pending'), false, 'active chapter clears sr-pending');
-    assert.equal(deck.scrollCueEl.hidden, false, 'scroll cue visible on chapter 1');
 
-    // Clamp at start
-    assert.equal(deck.goPrev(), false);
-    assert.equal(deck.getActiveIndex(), 0);
-
-    // Move forward -> next animation class + scroll reset + updated activeChapter
-    assert.equal(deck.goNext(), true);
-    assert.equal(deck.getActiveIndex(), 1);
-    assert.equal(shellEl.dataset.activeChapter, 'features');
-    assert.equal(sections[1].getAttribute('data-mobile-chapter-active'), 'true');
-    assert.equal(sections[1].classList.contains('mobile-chapter-enter-next'), true);
-    assert.equal(scrollTopCount, 1);
-
-    // Jump by anchor hash to FAQ (index 4), scroll cue hides on last chapter
+    // Indicator jump scrolls smoothly along continuous track
     assert.equal(deck.goToChapterByTarget('#faq'), true);
-    assert.equal(deck.getActiveIndex(), 4);
-    assert.equal(shellEl.dataset.activeChapter, 'faq');
-    assert.equal(deck.scrollCueEl.hidden, true, 'scroll cue hides on last chapter');
-    assert.equal(deck.goNext(), false);
+    assert.ok(scrollToCalls.length >= 1);
 
-    // Reduced motion switches immediately with zero animation class
+    // Reduced motion unwraps cleanly into a simple non-animated stacked layout
     reducedMotion = true;
-    assert.equal(deck.goPrev(), true);
-    assert.equal(deck.getActiveIndex(), 3);
-    assert.equal(sections[3].classList.contains('mobile-chapter-enter-prev'), false);
-    assert.equal(sections[3].classList.contains('mobile-chapter-enter-next'), false);
-    reducedMotion = false;
+    reducedMqlHandler?.();
+    assert.equal(deck.isActive(), false);
+    assert.equal(shellEl.classList.contains('is-landing-morph'), false);
+    assert.equal(deck.barEl.hidden, true);
+    assert.equal(mainEl.querySelectorAll('.landing-morph-track').length, 0);
+    assert.equal(mainEl.querySelectorAll('[data-mobile-chapter]').length, 5);
 
-    // Subpage temporarily disables chapter deck
+    // Turning reduced motion off restores morph track
+    reducedMotion = false;
+    reducedMqlHandler?.();
+    assert.equal(deck.isActive(), true);
+    assert.equal(mainEl.querySelectorAll('.landing-morph-track').length, 1);
+
+    // Subpage disables morph cleanly
     deck.sync({ isSubpage: true });
     assert.equal(deck.isActive(), false);
-    assert.equal(shellEl.classList.contains('is-landing-deck'), false);
-    assert.equal(shellEl.classList.contains('is-mobile-deck'), false);
-    assert.equal(shellEl.dataset.activeChapter, undefined);
+    assert.equal(shellEl.classList.contains('is-landing-morph'), false);
     assert.equal(deck.barEl.hidden, true);
-    assert.equal(deck.scrollCueEl.hidden, true);
-
-    // Returning to home re-enables deck
-    deck.sync({ isSubpage: false });
-    assert.equal(deck.isActive(), true);
-    assert.equal(deck.barEl.hidden, false);
-
-    // Resizing to desktop keeps unified landing deck active while clearing .is-mobile-deck
-    mobileMatches = false;
-    globalThis.window.innerWidth = 1280;
-    mqlChangeHandler?.();
-    assert.equal(deck.isActive(), true, 'deck stays active on desktop home');
-    assert.equal(shellEl.classList.contains('is-landing-deck'), true);
-    assert.equal(shellEl.classList.contains('is-mobile-deck'), false);
-    assert.equal(sections[3].getAttribute('data-mobile-chapter-active'), 'true');
-
-    // Desktop keyboard navigation works and ignores editable inputs
-    let prevented = false;
-    globalThis.window.dispatch('keydown', {
-      key: 'ArrowLeft',
-      target: shellEl,
-      preventDefault: () => { prevented = true; }
-    });
-    assert.equal(prevented, true);
-    assert.equal(deck.getActiveIndex(), 2);
-
-    const fakeInput = createFakeElement('input');
-    globalThis.window.dispatch('keydown', {
-      key: 'ArrowRight',
-      target: fakeInput,
-      preventDefault: () => {}
-    });
-    assert.equal(deck.getActiveIndex(), 2, 'keydown inside input must not switch chapters');
 
     deck.destroy();
-    assert.equal(deck.isActive(), false);
   } finally {
     globalThis.window = prevWindow;
   }
 });
 
-test('Landing CSS defines unified phone/desktop scroll-driven chapter transitions, compact phone footer, and caches module in sw.js', () => {
+test('Landing CSS defines sticky continuous scroll-morph stage, compact phone footer, reduced-motion stack, and sw.js caches module', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const css = fs.readFileSync(path.join(root, 'web/styles.css'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8');
 
-  assert.match(css, /\.landing-shell\.is-landing-deck/);
+  assert.match(css, /\.landing-shell\.is-landing-morph/);
+  assert.match(css, /\.landing-morph-track/);
+  assert.match(css, /\.landing-morph-stage[\s\S]*?position:\s*sticky/);
+  assert.match(css, /\.landing-morph-scene/);
+  assert.match(css, /\.morph-progress-fill/);
   assert.match(css, /@media \(min-width: 720px\)/);
   assert.match(css, /@media \(max-width: 719px\)/);
-  assert.match(css, /@keyframes mobileChapterEnterNext/);
-  assert.match(css, /@keyframes mobileChapterEnterPrev/);
-  assert.match(css, /@keyframes desktopChapterEnterNext/);
-  assert.match(css, /@keyframes desktopChapterEnterPrev/);
-  assert.match(css, /\.chapter-scroll-cue/);
   assert.match(css, /\.site-footer-mobile-build/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(sw, /\.\/js\/mobile-landing-deck\.js\?v=1/);
