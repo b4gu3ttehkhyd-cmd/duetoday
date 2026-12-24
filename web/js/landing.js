@@ -2147,7 +2147,7 @@ function renderCommunityAndChangelogSection({ onOpenFeedback }) {
     {
       date: 'Dec 2026',
       title: 'Optional Read-Only Assistant Connector Key',
-      desc: 'Added an optional Assistant connector card in Account settings so signed-in students can generate a personal read-only API key (shown once, stored only as a SHA-256 hash, never containing Canvas tokens, and revocable anytime) to let a personal assistant read their classes, assignments, and today/focus summary.'
+      desc: 'Added an optional Assistant connector card in Account settings on Web and Android so signed-in students can generate a personal read-only API key (shown once, stored only as a SHA-256 hash, never containing Canvas tokens, and revocable anytime) to let a personal assistant read their classes, assignments, and today/focus summary.'
     },
     {
       date: 'Dec 2026',

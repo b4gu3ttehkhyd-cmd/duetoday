@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v178';
+const CACHE_NAME = 'duetoday-shell-v179';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -33,7 +33,7 @@ const APP_SHELL_ASSETS = [
   './js/workspace-search.js?v=3',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=109',
+  './js/landing.js?v=110',
   './js/mobile-landing-deck.js?v=1',
   './js/sample-demo.js?v=22',
   './js/onboarding.js?v=5',
