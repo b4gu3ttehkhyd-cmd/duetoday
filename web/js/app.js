@@ -7345,19 +7345,28 @@ function renderReminderPreferencesCard() {
   );
 }
 
+const DEFAULT_ASSISTANT_WORKER_ORIGIN = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
+
 function getAssistantConnectorBaseUrl() {
   const raw = String(getCanvasProxyUrl() || '').trim();
-  if (!raw) return '';
+  if (!raw) return DEFAULT_ASSISTANT_WORKER_ORIGIN;
+  if (raw === '/canvas-proxy' || raw.startsWith('/canvas-proxy/')) {
+    return DEFAULT_ASSISTANT_WORKER_ORIGIN;
+  }
   try {
-    const base = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined;
-    const parsed = new URL(raw, base);
+    const pageOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const parsed = new URL(raw, pageOrigin || undefined);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+      if (normalizedPath === '/canvas-proxy' || normalizedPath.startsWith('/canvas-proxy/')) {
+        return DEFAULT_ASSISTANT_WORKER_ORIGIN;
+      }
       return parsed.origin;
     }
   } catch {
-    // Fall back to stripping any trailing slashes below
+    // Fall back to default Cloudflare Worker origin below
   }
-  return raw.replace(/\/+$/, '');
+  return DEFAULT_ASSISTANT_WORKER_ORIGIN;
 }
 
 async function callAssistantKeyApi(method, pathSuffix = '/assistant/key') {
