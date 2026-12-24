@@ -308,23 +308,20 @@ fun AssignmentCard(
                 ) {
                     Row(
                         modifier = Modifier.align(Alignment.CenterVertically),
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = typeIcon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(14.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = timeLineText,
                             style = MonoBadgeStyle,
-                            maxLines = 2,
-                            softWrap = true,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 1,
+                            softWrap = false,
                             color = when {
                                 isMissing -> MaterialTheme.colorScheme.error
                                 isUnsubmittedLate -> MaterialTheme.colorScheme.secondary
