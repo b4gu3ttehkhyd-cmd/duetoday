@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=87';
-import { TERMS_OF_USE_CONTENT, buildTermsContentNodes } from './terms-content.js?v=1';
+import { TERMS_OF_USE_CONTENT, buildTermsContentNodes } from './terms-content.js?v=2';
 
 /**
  * Standalone web/terms.html sync guard.

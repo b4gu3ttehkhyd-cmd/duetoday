@@ -67,12 +67,12 @@
     <main id="main-content" tabindex="-1" class="legal-main">
       <article id="privacy-policy-article" data-privacy-rev="2026-12-19-v5" class="card legal-card stack-md">
         <!-- PRIVACY_CONTENT_START (synced from web/js/privacy-content.js) -->
-        <div class="legal-header">
+<div class="legal-header">
           <span class="eyebrow">PRIVACY &amp; SECURITY</span>
           <h1 id="privacy-policy-title" class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Privacy &amp; Security Policy</h1>
           <p id="privacy-policy-subtitle" class="muted" style="margin: 0; font-size: 14.5px;">Plain-language summary first, followed by the full policy verified against DueToday’s code.</p>
           <div class="row-wrap" style="gap: 8px; margin-top: 4px;">
-            <span class="badge badge-neutral">Updated December 19, 2026</span>
+            <span class="badge badge-neutral">Updated December 24, 2026</span>
             <span class="badge badge-tertiary">Zero Ads / Device-Only Canvas Tokens</span>
             <span class="badge badge-neutral">Self-Serve Account Deletion</span>
           </div>
@@ -151,15 +151,17 @@
           <h2 class="heading-md">4. Read-Only Sync Proxy, Local Timetable Scanner &amp; Offline Cache</h2>
           <p>Browser Canvas sync traffic passes through a stateless Cloudflare Worker proxy that accepts <strong>read-only (GET)</strong> requests only (rejecting write methods with HTTP 405), restricts paths to an explicit allowlist of student Canvas endpoints and approved school Canvas hosts (<code>hkaa.instructure.com</code> by default), cryptographically verifies your Firebase sign-in token, blocks cross-domain redirects so authorization headers cannot leak, disables response caching, and does not log or store Canvas tokens in Worker code. During web sync, your token passes through this proxy in the request <code>Authorization</code> header solely to forward the request to Canvas.</p>
           <p>The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your device. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.</p>
+          <p><strong>Optional Read-Only Assistant Connector Key: </strong>Signed-in students may optionally create a personal read-only API key in <strong>Account → Assistant connector</strong> so a personal assistant can read their own synced classes, assignments, and today/focus summary without a browser. The plaintext key is shown once upon creation, never logged, and <strong>only its one-way SHA-256 hash is stored server-side</strong> in an admin-only Firestore record. The connector is strictly read-only (<code>GET</code> only), rate-limited, isolated to your own Firebase user ID, never includes or accesses your Canvas Access Token, and can be rotated or revoked anytime.</p>
         </section>
 
         <section class="legal-section" id="privacy-sec-your-controls">
-          <h2 class="heading-md">5. Your Controls: Disconnect Canvas &amp; Delete Your Account</h2>
+          <h2 class="heading-md">5. Your Controls: Disconnect Canvas, Revoke Connector Key &amp; Delete Your Account</h2>
           <p>You stay in control of your connection and data at all times:</p>
           <ul class="legal-list">
             <li><strong>Disconnect Canvas in DueToday: </strong>Open <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong>. This stops automatic Canvas syncing, removes your saved Canvas token and local Canvas cache from your browser, and deletes your <code>integrations/canvas</code> connection record in Cloud Firestore. Disconnecting stops future syncs, <strong>but does not automatically delete</strong> courses, assignments, grades, or announcements that were already synced into your cloud workspace — use Delete My Data &amp; Account below if you want already-synced data removed too.</li>
             <li><strong>Revoke Canvas access immediately: </strong>Delete the “DueToday” token anytime inside Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>.</li>
-            <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>
+            <li><strong>Revoke your Assistant connector key anytime: </strong>Open <strong>Account → Assistant connector → Revoke Key</strong> (or rotate it to generate a new key and automatically invalidate the old one). Revoked keys are rejected immediately.</li>
+            <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), revoke any active Assistant connector key, wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>
           </ul>
         </section>
 
@@ -189,6 +191,6 @@
       </article>
     </main>
   </div>
-  <script type="module" src="./js/privacy-page.js?v=3"></script>
+  <script type="module" src="./js/privacy-page.js?v=4"></script>
 </body>
 </html>

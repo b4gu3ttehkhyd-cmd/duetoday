@@ -126,7 +126,12 @@ const RATE_LIMITS = {
   appcheckIp: { limit: 30, windowMs: RATE_LIMIT_WINDOW_MS },
   appcheckUid: { limit: 20, windowMs: RATE_LIMIT_WINDOW_MS },
   canvasIp: { limit: 180, windowMs: RATE_LIMIT_WINDOW_MS },
-  canvasUid: { limit: 120, windowMs: RATE_LIMIT_WINDOW_MS }
+  canvasUid: { limit: 120, windowMs: RATE_LIMIT_WINDOW_MS },
+  assistantManageIp: { limit: 20, windowMs: RATE_LIMIT_WINDOW_MS },
+  assistantManageUid: { limit: 10, windowMs: RATE_LIMIT_WINDOW_MS },
+  assistantReadIp: { limit: 60, windowMs: RATE_LIMIT_WINDOW_MS },
+  assistantReadKey: { limit: 30, windowMs: RATE_LIMIT_WINDOW_MS },
+  assistantInvalidIp: { limit: 15, windowMs: RATE_LIMIT_WINDOW_MS }
 };
 
 // In-memory isolate caches (safe to lose on cold start)
@@ -214,8 +219,8 @@ function corsHeadersFor(origin, env) {
   const allowed = allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
   return {
     'Access-Control-Allow-Origin': allowed,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Canvas-Host, X-Firebase-Auth, Accept',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Canvas-Host, X-Firebase-Auth, X-DueToday-Key, Accept',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Disposition',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth'
@@ -836,6 +841,806 @@ async function handleAppCheckTokenRequest(request, env, cors, origin) {
   }
 }
 
+const DUETODAY_DEFAULT_FIRESTORE_DB =
+  'ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb';
+const ASSISTANT_KEY_PREFIX = 'dt_ak_';
+const ASSISTANT_KEY_RE = /^dt_ak_[A-Za-z0-9_-]{32,128}$/;
+const ASSISTANT_KEY_COLLECTION = 'assistant_connector_keys';
+const ASSISTANT_USER_COLLECTION = 'assistant_connector_users';
+const ASSISTANT_LAST_USED_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+const FIRESTORE_REQUEST_TIMEOUT_MS = 12_000;
+
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value || '')));
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function timingSafeEqualStrings(a, b) {
+  const left = new TextEncoder().encode(String(a || ''));
+  const right = new TextEncoder().encode(String(b || ''));
+  if (left.length === 0 || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) {
+    diff |= left[i] ^ right[i];
+  }
+  return diff === 0;
+}
+
+function generateAssistantApiKey() {
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  return `${ASSISTANT_KEY_PREFIX}${bytesToBase64Url(raw)}`;
+}
+
+function hasDisallowedAssistantQuerySecret(searchParams) {
+  if (!searchParams) return false;
+  for (const key of searchParams.keys()) {
+    const lower = String(key || '').trim().toLowerCase();
+    if (
+      lower === 'key' ||
+      lower === 'api_key' ||
+      lower === 'apikey' ||
+      lower === 'token' ||
+      lower === 'access_token' ||
+      lower === 'authorization' ||
+      lower === 'secret'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractAssistantApiKeyFromHeaders(request) {
+  const customKey = String(request?.headers?.get?.('X-DueToday-Key') || '').trim();
+  if (customKey) return customKey;
+  const auth = String(request?.headers?.get?.('Authorization') || '').trim();
+  if (/^bearer\s+/i.test(auth)) {
+    return auth.replace(/^bearer\s+/i, '').trim();
+  }
+  return '';
+}
+
+function getFirestoreDatabaseId(env) {
+  const configured = String(env?.FIRESTORE_DATABASE_ID || '').trim();
+  return configured || DUETODAY_DEFAULT_FIRESTORE_DB;
+}
+
+function firestoreDocumentsBaseUrl(projectId, env) {
+  const safeProject = encodeURIComponent(String(projectId || DUETODAY_DEFAULT_PROJECT_ID));
+  const safeDb = encodeURIComponent(getFirestoreDatabaseId(env));
+  return `https://firestore.googleapis.com/v1/projects/${safeProject}/databases/${safeDb}/documents`;
+}
+
+function buildFirestorePath(baseUrl, segments) {
+  return `${baseUrl}/${segments.map((s) => encodeURIComponent(String(s))).join('/')}`;
+}
+
+function decodeFirestoreValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('integerValue' in val) {
+    const n = Number(val.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('doubleValue' in val) {
+    const n = Number(val.doubleValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('timestampValue' in val) return String(val.timestampValue);
+  if ('arrayValue' in val) {
+    const arr = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return arr.map((item) => decodeFirestoreValue(item));
+  }
+  if ('mapValue' in val) {
+    const fields = val.mapValue?.fields || {};
+    const out = {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreValue(v);
+    }
+    return out;
+  }
+  return null;
+}
+
+function decodeFirestoreDocument(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  const fields = doc.fields || {};
+  const data = {};
+  for (const [k, v] of Object.entries(fields)) {
+    data[k] = decodeFirestoreValue(v);
+  }
+  const name = String(doc.name || '');
+  const id = name ? decodeURIComponent(name.slice(name.lastIndexOf('/') + 1)) : '';
+  return { id, data };
+}
+
+function encodeFirestoreValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  return { stringValue: String(val) };
+}
+
+function encodeFirestoreFields(obj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj || {})) {
+    fields[k] = encodeFirestoreValue(v);
+  }
+  return { fields };
+}
+
+async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = FIRESTORE_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function firestoreGetDoc(baseUrl, segments, accessToken, fetchImpl = fetch) {
+  const url = buildFirestorePath(baseUrl, segments);
+  const res = await fetchWithTimeout(fetchImpl, url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json'
+    }
+  });
+  if (res.status === 404) return null;
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = json?.error?.message || `HTTP ${res.status}`;
+    throw new Error(`Firestore read failed: ${detail}`);
+  }
+  return decodeFirestoreDocument(json);
+}
+
+async function firestorePatchDoc(baseUrl, segments, dataObj, accessToken, fetchImpl = fetch) {
+  const keys = Object.keys(dataObj || {});
+  const maskParams = keys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  const url = `${buildFirestorePath(baseUrl, segments)}${maskParams ? `?${maskParams}` : ''}`;
+  const res = await fetchWithTimeout(fetchImpl, url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    body: JSON.stringify(encodeFirestoreFields(dataObj))
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = json?.error?.message || `HTTP ${res.status}`;
+    throw new Error(`Firestore write failed: ${detail}`);
+  }
+  return decodeFirestoreDocument(json);
+}
+
+async function firestoreListCollection(baseUrl, segments, accessToken, fetchImpl = fetch, maxPages = 4) {
+  const docs = [];
+  let pageToken = '';
+  for (let page = 0; page < maxPages; page++) {
+    const params = new URLSearchParams({ pageSize: '200' });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `${buildFirestorePath(baseUrl, segments)}?${params.toString()}`;
+    const res = await fetchWithTimeout(fetchImpl, url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json'
+      }
+    });
+    if (res.status === 404) break;
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = json?.error?.message || `HTTP ${res.status}`;
+      throw new Error(`Firestore list failed: ${detail}`);
+    }
+    const items = Array.isArray(json?.documents) ? json.documents : [];
+    for (let i = 0; i < items.length; i++) {
+      const decoded = decodeFirestoreDocument(items[i]);
+      if (decoded) docs.push(decoded);
+    }
+    pageToken = String(json?.nextPageToken || '').trim();
+    if (!pageToken) break;
+  }
+  return docs;
+}
+
+function sanitizeSafeHttpsLink(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  if (!clean || clean.length > 2048) return null;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function formatMinuteOfDay12h(minuteOfDay) {
+  const mins = Number(minuteOfDay);
+  if (!Number.isFinite(mins) || mins < 0 || mins >= 1440) return null;
+  const h24 = Math.floor(mins / 60);
+  const m = Math.floor(mins % 60);
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+function resolveTimezoneName(rawTz) {
+  const candidate = String(rawTz || '').trim();
+  const tz = candidate && candidate.length <= 64 ? candidate : 'Asia/Hong_Kong';
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(0));
+    return tz;
+  } catch {
+    return 'Asia/Hong_Kong';
+  }
+}
+
+function formatDateKeyInTz(epochMillis, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date(epochMillis));
+  const y = parts.find((p) => p.type === 'year')?.value || '1970';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
+function resolveIsoDayOfWeekInTz(epochMillis, timeZone) {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    weekday: 'short'
+  }).format(new Date(epochMillis));
+  const map = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+  return map[weekday] || 1;
+}
+
+function buildAssistantSummaryPayload({
+  classDocs,
+  courseDocs,
+  itemDocs,
+  timeZone,
+  nowMs = Date.now()
+}) {
+  const todayKey = formatDateKeyInTz(nowMs, timeZone);
+  const tomorrowKey = formatDateKeyInTz(nowMs + 24 * 60 * 60 * 1000, timeZone);
+  const todayDayOfWeek = resolveIsoDayOfWeekInTz(nowMs, timeZone);
+
+  const courses = (courseDocs || [])
+    .map(({ id, data }) => ({
+      id: String(data?.courseId || id || ''),
+      name: String(data?.name || '').trim(),
+      courseCode: String(data?.courseCode || '').trim(),
+      currentScore: typeof data?.currentScore === 'number' ? data.currentScore : null,
+      currentGrade: data?.currentGrade ? String(data.currentGrade).trim() : null
+    }))
+    .filter((c) => c.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const courseCodeById = new Map(courses.map((c) => [c.id, c.courseCode]));
+
+  const classes = (classDocs || [])
+    .map(({ id, data }) => {
+      const startMin = Number(data?.startMinuteOfDay);
+      const endMin = Number(data?.endMinuteOfDay);
+      const dayOfWeek = Number(data?.dayOfWeek);
+      return {
+        id: String(id || data?.localId || ''),
+        className: String(data?.className || '').trim(),
+        courseCode: String(data?.courseCode || '').trim(),
+        location: String(data?.location || '').trim(),
+        instructor: String(data?.instructor || '').trim(),
+        dayOfWeek: Number.isInteger(dayOfWeek) ? dayOfWeek : 1,
+        startMinuteOfDay: Number.isFinite(startMin) ? startMin : 0,
+        endMinuteOfDay: Number.isFinite(endMin) ? endMin : 0,
+        startTime: formatMinuteOfDay12h(startMin),
+        endTime: formatMinuteOfDay12h(endMin)
+      };
+    })
+    .filter((c) => c.className)
+    .sort((a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay));
+
+  const assignments = (itemDocs || [])
+    .map(({ id, data }) => {
+      const dueAtMillis = typeof data?.dueAtMillis === 'number' && data.dueAtMillis > 0
+        ? data.dueAtMillis
+        : null;
+      const isDone = Boolean(data?.localCompleted || data?.canvasSubmitted || (data?.canvasGraded && !data?.canvasMissing));
+      const isMissing = Boolean(data?.canvasMissing);
+      const isLate = Boolean(data?.canvasLate);
+      const isOverdue = !isDone && (isMissing || (dueAtMillis !== null && dueAtMillis < nowMs));
+      const dueDateKey = dueAtMillis !== null ? formatDateKeyInTz(dueAtMillis, timeZone) : null;
+      const courseId = String(data?.courseId || '');
+      const rawDesc = String(data?.descriptionPlain || '').replace(/\s+/g, ' ').trim();
+      return {
+        id: String(data?.itemId || id || ''),
+        title: String(data?.title || '').trim(),
+        className: String(data?.courseName || '').trim(),
+        courseCode: courseCodeById.get(courseId) || '',
+        itemType: String(data?.itemType || 'ASSIGNMENT'),
+        dueAt: dueAtMillis !== null ? new Date(dueAtMillis).toISOString() : null,
+        dueAtMillis,
+        dueDateLocal: dueDateKey,
+        isAllDay: Boolean(data?.allDay),
+        isDone,
+        isOverdue,
+        isMissing,
+        isLate,
+        pointsPossible: typeof data?.pointsPossible === 'number' ? data.pointsPossible : null,
+        score: typeof data?.score === 'number' ? data.score : null,
+        grade: data?.grade ? String(data.grade).trim() : null,
+        descriptionLink: sanitizeSafeHttpsLink(data?.htmlUrl),
+        descriptionPreview: rawDesc ? rawDesc.slice(0, 400) : ''
+      };
+    })
+    .filter((a) => a.title)
+    .sort((a, b) => {
+      if (a.isDone !== b.isDone) return a.isDone ? 1 : -1;
+      const ad = a.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+      const bd = b.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+      return ad - bd;
+    });
+
+  const openAssignments = assignments.filter((a) => !a.isDone);
+  const completedAssignments = assignments.filter((a) => a.isDone);
+  const overdueAssignments = openAssignments.filter((a) => a.isOverdue);
+  const dueTodayAssignments = openAssignments.filter((a) => !a.isOverdue && a.dueDateLocal === todayKey);
+  const dueTomorrowAssignments = openAssignments.filter((a) => !a.isOverdue && a.dueDateLocal === tomorrowKey);
+  const dueNext48HoursCount = openAssignments.filter(
+    (a) => a.dueAtMillis !== null && a.dueAtMillis >= nowMs && a.dueAtMillis <= nowMs + 48 * 60 * 60 * 1000
+  ).length;
+  const classesToday = classes.filter((c) => c.dayOfWeek === todayDayOfWeek);
+  const nextUp = overdueAssignments[0] || dueTodayAssignments[0] || openAssignments[0] || null;
+
+  const compactRef = (a) => ({
+    id: a.id,
+    title: a.title,
+    className: a.className,
+    dueAt: a.dueAt,
+    dueDateLocal: a.dueDateLocal,
+    isOverdue: a.isOverdue,
+    descriptionLink: a.descriptionLink
+  });
+
+  return {
+    readOnly: true,
+    generatedAt: new Date(nowMs).toISOString(),
+    timezone: timeZone,
+    todaySummary: {
+      date: todayKey,
+      dayOfWeek: todayDayOfWeek,
+      overdueCount: overdueAssignments.length,
+      dueTodayCount: dueTodayAssignments.length,
+      dueTomorrowCount: dueTomorrowAssignments.length,
+      openAssignmentsCount: openAssignments.length,
+      completedAssignmentsCount: completedAssignments.length,
+      classesTodayCount: classesToday.length,
+      classesToday,
+      overdueAssignments: overdueAssignments.slice(0, 20).map(compactRef),
+      dueTodayAssignments: dueTodayAssignments.slice(0, 20).map(compactRef),
+      nextUpAssignment: nextUp ? compactRef(nextUp) : null
+    },
+    focusSummary: {
+      recommendedFocusItem: nextUp ? compactRef(nextUp) : null,
+      overdueCount: overdueAssignments.length,
+      dueTodayCount: dueTodayAssignments.length,
+      dueNext48HoursCount,
+      note: 'Focus timer session history is stored locally on each device; this summary highlights your top-priority coursework for today.'
+    },
+    classes,
+    courses,
+    assignments
+  };
+}
+
+async function resolveWorkerAdminContext(env, options = {}) {
+  const sa = parseServiceAccount(env);
+  if (!sa) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured on this Cloudflare Worker yet.'
+    };
+  }
+  const accessToken =
+    typeof options.getAccessTokenImpl === 'function'
+      ? await options.getAccessTokenImpl(sa)
+      : await getGoogleOAuthAccessToken(sa, await importServiceAccountPrivateKey(sa));
+  return {
+    ok: true,
+    sa,
+    accessToken,
+    baseUrl: firestoreDocumentsBaseUrl(sa.projectId, env)
+  };
+}
+
+async function handleAssistantKeyManageRequest(request, env, cors, origin, options = {}) {
+  if (origin && !getAllowedOrigins(env).includes(origin)) {
+    return jsonResponse({ error: 'Origin is not allowed.' }, 403, cors);
+  }
+
+  const incomingUrl = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const isRevokeAlias = incomingUrl.pathname === '/assistant/key/revoke';
+  if (isRevokeAlias && method !== 'POST') {
+    return jsonResponse({ error: 'Use POST for /assistant/key/revoke.' }, 405, cors);
+  }
+  if (!isRevokeAlias && method !== 'GET' && method !== 'POST' && method !== 'DELETE') {
+    return jsonResponse({ error: 'Method not allowed for /assistant/key.' }, 405, cors);
+  }
+
+  const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+  const clientIp = extractClientIp(request);
+  const ipLimit = checkRateLimit(
+    `assistant:manage:ip:${clientIp}`,
+    RATE_LIMITS.assistantManageIp.limit,
+    RATE_LIMITS.assistantManageIp.windowMs,
+    nowMs
+  );
+  if (!ipLimit.allowed) {
+    return jsonResponse(
+      { error: 'Too many connector key requests. Please wait a minute and try again.' },
+      429,
+      cors,
+      { 'Retry-After': String(ipLimit.retryAfterSec) }
+    );
+  }
+
+  const authHeader = String(request.headers.get('Authorization') || '').trim();
+  if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+    return jsonResponse({ error: 'Missing Firebase Auth Bearer token.' }, 401, cors);
+  }
+  const firebaseIdToken = authHeader.slice('Bearer '.length).trim();
+
+  let adminCtx;
+  try {
+    adminCtx = await resolveWorkerAdminContext(env, options);
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 500, cors);
+  }
+  if (!adminCtx.ok) {
+    return jsonResponse({ error: adminCtx.error }, adminCtx.status, cors);
+  }
+
+  let verified;
+  try {
+    const verifyFn = options.verifyIdTokenImpl || verifyFirebaseIdToken;
+    verified = await verifyFn(firebaseIdToken, adminCtx.sa.projectId);
+  } catch (err) {
+    return jsonResponse({ error: `Unauthorized: ${err.message}` }, 401, cors);
+  }
+
+  const uid = String(verified?.uid || '').trim();
+  if (!uid || uid.length > 128 || uid.includes('/')) {
+    return jsonResponse({ error: 'Invalid Firebase user ID.' }, 401, cors);
+  }
+
+  const uidLimit = checkRateLimit(
+    `assistant:manage:uid:${uid}`,
+    RATE_LIMITS.assistantManageUid.limit,
+    RATE_LIMITS.assistantManageUid.windowMs,
+    nowMs
+  );
+  if (!uidLimit.allowed) {
+    return jsonResponse(
+      { error: 'Too many connector key changes for this account. Please try again shortly.' },
+      429,
+      cors,
+      { 'Retry-After': String(uidLimit.retryAfterSec) }
+    );
+  }
+
+  const fetchImpl = options.fetchImpl || fetch;
+  const endpointUrl = `${incomingUrl.origin}/v1/assistant/summary`;
+
+  try {
+    const userDoc = await firestoreGetDoc(
+      adminCtx.baseUrl,
+      [ASSISTANT_USER_COLLECTION, uid],
+      adminCtx.accessToken,
+      fetchImpl
+    );
+    const existingHash = String(userDoc?.data?.activeKeyHash || '').trim();
+
+    if (method === 'GET') {
+      const hasKey = Boolean(existingHash) && !(Number(userDoc?.data?.revokedAtMillis || 0) > 0);
+      return jsonResponse(
+        {
+          hasKey,
+          keyPrefix: hasKey ? String(userDoc?.data?.keyPrefix || '') : '',
+          createdAtMillis: hasKey ? Number(userDoc?.data?.createdAtMillis || 0) : 0,
+          lastUsedAtMillis: hasKey ? Number(userDoc?.data?.lastUsedAtMillis || 0) : 0,
+          endpoint: endpointUrl
+        },
+        200,
+        cors
+      );
+    }
+
+    if (method === 'DELETE' || isRevokeAlias) {
+      if (existingHash) {
+        await firestorePatchDoc(
+          adminCtx.baseUrl,
+          [ASSISTANT_KEY_COLLECTION, existingHash],
+          { revokedAtMillis: nowMs },
+          adminCtx.accessToken,
+          fetchImpl
+        );
+      }
+      await firestorePatchDoc(
+        adminCtx.baseUrl,
+        [ASSISTANT_USER_COLLECTION, uid],
+        {
+          uid,
+          activeKeyHash: '',
+          keyPrefix: '',
+          revokedAtMillis: nowMs
+        },
+        adminCtx.accessToken,
+        fetchImpl
+      );
+      return jsonResponse({ revoked: true, hasKey: false, endpoint: endpointUrl }, 200, cors);
+    }
+
+    // POST /assistant/key -> create/rotate personal read-only key (show once, store hash only)
+    if (existingHash) {
+      await firestorePatchDoc(
+        adminCtx.baseUrl,
+        [ASSISTANT_KEY_COLLECTION, existingHash],
+        { revokedAtMillis: nowMs },
+        adminCtx.accessToken,
+        fetchImpl
+      );
+    }
+
+    const apiKey = generateAssistantApiKey();
+    const keyHash = await sha256Hex(apiKey);
+    const keyPrefix = `${apiKey.slice(0, 12)}…`;
+
+    await firestorePatchDoc(
+      adminCtx.baseUrl,
+      [ASSISTANT_KEY_COLLECTION, keyHash],
+      {
+        uid,
+        keyPrefix,
+        readOnly: true,
+        createdAtMillis: nowMs,
+        lastUsedAtMillis: 0,
+        revokedAtMillis: 0
+      },
+      adminCtx.accessToken,
+      fetchImpl
+    );
+
+    await firestorePatchDoc(
+      adminCtx.baseUrl,
+      [ASSISTANT_USER_COLLECTION, uid],
+      {
+        uid,
+        activeKeyHash: keyHash,
+        keyPrefix,
+        createdAtMillis: nowMs,
+        lastUsedAtMillis: 0,
+        revokedAtMillis: 0
+      },
+      adminCtx.accessToken,
+      fetchImpl
+    );
+
+    return jsonResponse(
+      {
+        hasKey: true,
+        apiKey,
+        keyPrefix,
+        createdAtMillis: nowMs,
+        endpoint: endpointUrl,
+        readOnly: true
+      },
+      201,
+      cors
+    );
+  } catch (err) {
+    return jsonResponse({ error: `Assistant connector operation failed: ${err.message}` }, 502, cors);
+  }
+}
+
+async function handleAssistantReadRequest(request, env, cors, options = {}) {
+  const noStoreHeaders = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  };
+
+  if (request.method !== 'GET') {
+    return jsonResponse(
+      { error: 'Assistant connector is strictly read-only (GET only).' },
+      405,
+      cors,
+      { ...noStoreHeaders, Allow: 'GET, OPTIONS' }
+    );
+  }
+
+  const incomingUrl = new URL(request.url);
+  if (hasDisallowedAssistantQuerySecret(incomingUrl.searchParams)) {
+    return jsonResponse(
+      { error: 'API keys must be sent in the Authorization Bearer or X-DueToday-Key header, never in the URL query string.' },
+      400,
+      cors,
+      noStoreHeaders
+    );
+  }
+
+  const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+  const clientIp = extractClientIp(request);
+  const ipLimit = checkRateLimit(
+    `assistant:read:ip:${clientIp}`,
+    RATE_LIMITS.assistantReadIp.limit,
+    RATE_LIMITS.assistantReadIp.windowMs,
+    nowMs
+  );
+  if (!ipLimit.allowed) {
+    return jsonResponse(
+      { error: 'Rate limit exceeded. Please try again shortly.' },
+      429,
+      cors,
+      { ...noStoreHeaders, 'Retry-After': String(ipLimit.retryAfterSec) }
+    );
+  }
+
+  const rawKey = extractAssistantApiKeyFromHeaders(request);
+  if (!rawKey || !ASSISTANT_KEY_RE.test(rawKey)) {
+    const invalidLimit = checkRateLimit(
+      `assistant:invalid:ip:${clientIp}`,
+      RATE_LIMITS.assistantInvalidIp.limit,
+      RATE_LIMITS.assistantInvalidIp.windowMs,
+      nowMs
+    );
+    if (!invalidLimit.allowed) {
+      return jsonResponse(
+        { error: 'Too many invalid key attempts. Please try again later.' },
+        429,
+        cors,
+        { ...noStoreHeaders, 'Retry-After': String(invalidLimit.retryAfterSec) }
+      );
+    }
+    return jsonResponse({ error: 'Invalid or missing DueToday assistant connector key.' }, 401, cors, noStoreHeaders);
+  }
+
+  const keyHash = await sha256Hex(rawKey);
+  const keyLimit = checkRateLimit(
+    `assistant:read:key:${keyHash}`,
+    RATE_LIMITS.assistantReadKey.limit,
+    RATE_LIMITS.assistantReadKey.windowMs,
+    nowMs
+  );
+  if (!keyLimit.allowed) {
+    return jsonResponse(
+      { error: 'Rate limit exceeded for this connector key. Please try again shortly.' },
+      429,
+      cors,
+      { ...noStoreHeaders, 'Retry-After': String(keyLimit.retryAfterSec) }
+    );
+  }
+
+  let adminCtx;
+  try {
+    adminCtx = await resolveWorkerAdminContext(env, options);
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 500, cors, noStoreHeaders);
+  }
+  if (!adminCtx.ok) {
+    return jsonResponse({ error: adminCtx.error }, adminCtx.status, cors, noStoreHeaders);
+  }
+
+  const fetchImpl = options.fetchImpl || fetch;
+
+  try {
+    const keyDoc = await firestoreGetDoc(
+      adminCtx.baseUrl,
+      [ASSISTANT_KEY_COLLECTION, keyHash],
+      adminCtx.accessToken,
+      fetchImpl
+    );
+    const uid = String(keyDoc?.data?.uid || '').trim();
+    const revokedAt = Number(keyDoc?.data?.revokedAtMillis || 0);
+    if (!keyDoc || !uid || uid.includes('/') || revokedAt > 0) {
+      const invalidLimit = checkRateLimit(
+        `assistant:invalid:ip:${clientIp}`,
+        RATE_LIMITS.assistantInvalidIp.limit,
+        RATE_LIMITS.assistantInvalidIp.windowMs,
+        nowMs
+      );
+      if (!invalidLimit.allowed) {
+        return jsonResponse(
+          { error: 'Too many invalid key attempts. Please try again later.' },
+          429,
+          cors,
+          { ...noStoreHeaders, 'Retry-After': String(invalidLimit.retryAfterSec) }
+        );
+      }
+      return jsonResponse({ error: 'Invalid or revoked assistant connector key.' }, 401, cors, noStoreHeaders);
+    }
+
+    const userKeyDoc = await firestoreGetDoc(
+      adminCtx.baseUrl,
+      [ASSISTANT_USER_COLLECTION, uid],
+      adminCtx.accessToken,
+      fetchImpl
+    );
+    const activeHash = String(userKeyDoc?.data?.activeKeyHash || '').trim();
+    if (!activeHash || !timingSafeEqualStrings(activeHash, keyHash)) {
+      return jsonResponse({ error: 'Invalid or revoked assistant connector key.' }, 401, cors, noStoreHeaders);
+    }
+
+    // Strictly read ONLY this student's own classes, courses, and assignments.
+    // Never accesses integrations/canvas or any other student's uid.
+    const [classDocs, courseDocs, itemDocs] = await Promise.all([
+      firestoreListCollection(adminCtx.baseUrl, ['users', uid, 'class_sessions'], adminCtx.accessToken, fetchImpl),
+      firestoreListCollection(adminCtx.baseUrl, ['users', uid, 'courses'], adminCtx.accessToken, fetchImpl),
+      firestoreListCollection(adminCtx.baseUrl, ['users', uid, 'academic_items'], adminCtx.accessToken, fetchImpl)
+    ]);
+
+    const prevLastUsed = Number(keyDoc?.data?.lastUsedAtMillis || 0);
+    if (nowMs - prevLastUsed >= ASSISTANT_LAST_USED_TOUCH_INTERVAL_MS) {
+      await Promise.allSettled([
+        firestorePatchDoc(
+          adminCtx.baseUrl,
+          [ASSISTANT_KEY_COLLECTION, keyHash],
+          { lastUsedAtMillis: nowMs },
+          adminCtx.accessToken,
+          fetchImpl
+        ),
+        firestorePatchDoc(
+          adminCtx.baseUrl,
+          [ASSISTANT_USER_COLLECTION, uid],
+          { lastUsedAtMillis: nowMs },
+          adminCtx.accessToken,
+          fetchImpl
+        )
+      ]);
+    }
+
+    const timeZone = resolveTimezoneName(incomingUrl.searchParams.get('tz'));
+    const payload = buildAssistantSummaryPayload({
+      classDocs,
+      courseDocs,
+      itemDocs,
+      timeZone,
+      nowMs
+    });
+
+    return jsonResponse(payload, 200, cors, noStoreHeaders);
+  } catch (err) {
+    return jsonResponse({ error: `Could not read student summary: ${err.message}` }, 502, cors, noStoreHeaders);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -869,6 +1674,7 @@ export default {
           service: 'duetoday-canvas-proxy',
           appCheckConfigured,
           appCheckProject,
+          assistantConnector: appCheckConfigured,
           canvasAuthHeader: true,
           allowedCanvasHosts: getAllowedCanvasHosts(env)
         },
@@ -882,6 +1688,14 @@ export default {
         return jsonResponse({ error: 'Use POST for /appcheck-token.' }, 405, cors);
       }
       return handleAppCheckTokenRequest(request, env, cors, origin);
+    }
+
+    if (incomingUrl.pathname === '/assistant/key' || incomingUrl.pathname === '/assistant/key/revoke') {
+      return handleAssistantKeyManageRequest(request, env, cors, origin);
+    }
+
+    if (incomingUrl.pathname === '/v1/assistant/summary' || incomingUrl.pathname === '/assistant/summary') {
+      return handleAssistantReadRequest(request, env, cors);
     }
 
     if (origin && !allowedOrigins.includes(origin)) {
@@ -1102,6 +1916,7 @@ export {
   checkRateLimit,
   resetRateLimitsForTest,
   hasDisallowedQueryToken,
+  hasDisallowedAssistantQuerySecret,
   isAllowedCanvasHost,
   isCanvasFileDownloadPath,
   isAllowedCanvasFileCdnHost,
@@ -1109,6 +1924,11 @@ export {
   isAllowedFirebaseAppId,
   verifyFirebaseIdToken,
   verifyClientAttestationForAppCheck,
+  sha256Hex,
+  generateAssistantApiKey,
+  buildAssistantSummaryPayload,
+  handleAssistantKeyManageRequest,
+  handleAssistantReadRequest,
   corsHeadersFor,
   jsonResponse
 };

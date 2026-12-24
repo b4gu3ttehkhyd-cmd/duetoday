@@ -96,7 +96,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=108';
+import { renderLandingHub } from './landing.js?v=109';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
@@ -120,8 +120,8 @@ import {
   renderNoteModal,
   renderScheduleScanModal
 } from './modals.js?v=111';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=3';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
@@ -330,6 +330,20 @@ const state = {
   dismissedAnnouncementIds: new Set(),
   reminderSavedAtMs: 0,
   reminderTestStatus: '',
+
+  // Private read-only Assistant connector state (plaintext key kept only in memory once on creation)
+  assistantConnector: {
+    loading: false,
+    loadedUid: '',
+    busy: false,
+    hasKey: false,
+    keyPrefix: '',
+    createdAtMillis: 0,
+    lastUsedAtMillis: 0,
+    endpoint: '',
+    justCreatedKey: '',
+    error: ''
+  },
 
   // Focus timer state (persisted locally)
   focus: defaultFocusState(),
@@ -2040,6 +2054,7 @@ async function handleDeleteMyDataAndAccount() {
   const uid = targetUser.uid;
   const deleteGen = authSessionGeneration;
   try {
+    await revokeAssistantConnectorKeySilent();
     const result = await deleteAllUserWorkspaceDataCloud(uid);
     // Re-verify session did not switch before wiping active workspace state or signing out
     if (authSessionGeneration !== deleteGen || state.user?.uid !== uid) {
@@ -2207,6 +2222,18 @@ function resetWorkspaceStateForAccountSwitch() {
   state.dueSearch = '';
   state.dueCourseId = null;
   state.hiddenDueCourseIds = new Set();
+  state.assistantConnector = {
+    loading: false,
+    loadedUid: '',
+    busy: false,
+    hasKey: false,
+    keyPrefix: '',
+    createdAtMillis: 0,
+    lastUsedAtMillis: 0,
+    endpoint: '',
+    justCreatedKey: '',
+    error: ''
+  };
   state.excludedGradeCourseIds = new Set();
   state.dueAttentionFilter = 'all';
   state.announcementsCollapsed = false;
@@ -6966,6 +6993,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       'account:theme-studio'
     ),
     markScrollReveal(renderCanvasAccountCard(), 'account:canvas'),
+    markScrollReveal(renderAssistantConnectorCard(), 'account:assistant'),
     markScrollReveal(renderDataAndPrivacyAccountCard(), 'account:privacy'),
     markScrollReveal(
       el(
@@ -7314,6 +7342,367 @@ function renderReminderPreferencesCard() {
         ? el('span', { className: 'muted', role: 'status', style: { fontSize: '12.5px' } }, state.reminderTestStatus)
         : null
     )
+  );
+}
+
+function getAssistantConnectorBaseUrl() {
+  return String(getCanvasProxyUrl() || '').trim().replace(/\/+$/, '');
+}
+
+async function callAssistantKeyApi(method, pathSuffix = '/assistant/key') {
+  const baseUrl = getAssistantConnectorBaseUrl();
+  if (!baseUrl) {
+    throw new Error('Assistant connector service URL is not configured.');
+  }
+  const idToken = await getCurrentFirebaseIdToken(false);
+  if (!idToken) {
+    throw new Error('Sign in with your DueToday account first.');
+  }
+  const res = await fetch(`${baseUrl}${pathSuffix}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      Accept: 'application/json'
+    },
+    cache: 'no-store'
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 404 || res.status === 405) {
+      throw new Error('Assistant connector endpoint is not deployed on the Cloudflare Worker yet. Redeploy cloudflare-worker/worker.js.');
+    }
+    throw new Error(json?.error || `Request failed (HTTP ${res.status}).`);
+  }
+  return json;
+}
+
+async function revokeAssistantConnectorKeySilent() {
+  try {
+    if (!state.user?.uid || state.isLocalWorkspace) return;
+    await callAssistantKeyApi('POST', '/assistant/key/revoke');
+  } catch {
+    // Best-effort cleanup during account deletion
+  }
+}
+
+async function loadAssistantConnectorStatus({ force = false } = {}) {
+  const uid = state.user?.uid || '';
+  if (!uid || state.isLocalWorkspace) return;
+  const ac = state.assistantConnector;
+  if (!force && (ac.loading || ac.loadedUid === uid)) return;
+  ac.loading = true;
+  ac.error = '';
+  const gen = authSessionGeneration;
+  try {
+    const data = await callAssistantKeyApi('GET');
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.loadedUid = uid;
+    ac.hasKey = Boolean(data?.hasKey);
+    ac.keyPrefix = String(data?.keyPrefix || '');
+    ac.createdAtMillis = Number(data?.createdAtMillis || 0);
+    ac.lastUsedAtMillis = Number(data?.lastUsedAtMillis || 0);
+    ac.endpoint = String(data?.endpoint || `${getAssistantConnectorBaseUrl()}/v1/assistant/summary`);
+  } catch (err) {
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.loadedUid = uid;
+    ac.error = err?.message || 'Could not load assistant connector status.';
+  } finally {
+    ac.loading = false;
+    if (authSessionGeneration === gen && state.user?.uid === uid && state.activeTab === 'account') {
+      render();
+    }
+  }
+}
+
+async function handleCreateAssistantConnectorKey() {
+  const uid = state.user?.uid || '';
+  if (!uid || state.isLocalWorkspace) return;
+  const ac = state.assistantConnector;
+  if (ac.busy) return;
+  ac.busy = true;
+  ac.error = '';
+  render();
+  const gen = authSessionGeneration;
+  try {
+    const data = await callAssistantKeyApi('POST');
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.loadedUid = uid;
+    ac.hasKey = true;
+    ac.keyPrefix = String(data?.keyPrefix || '');
+    ac.createdAtMillis = Number(data?.createdAtMillis || Date.now());
+    ac.lastUsedAtMillis = 0;
+    ac.endpoint = String(data?.endpoint || `${getAssistantConnectorBaseUrl()}/v1/assistant/summary`);
+    ac.justCreatedKey = String(data?.apiKey || '');
+    showToast('Read-only assistant key created — copy it now');
+  } catch (err) {
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.error = err?.message || 'Could not create assistant connector key.';
+    showToast(ac.error);
+  } finally {
+    ac.busy = false;
+    if (authSessionGeneration === gen && state.user?.uid === uid) {
+      render();
+    }
+  }
+}
+
+async function handleRevokeAssistantConnectorKey() {
+  const uid = state.user?.uid || '';
+  if (!uid || state.isLocalWorkspace) return;
+  const ac = state.assistantConnector;
+  if (ac.busy) return;
+  ac.busy = true;
+  ac.error = '';
+  render();
+  const gen = authSessionGeneration;
+  try {
+    await callAssistantKeyApi('POST', '/assistant/key/revoke');
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.loadedUid = uid;
+    ac.hasKey = false;
+    ac.keyPrefix = '';
+    ac.createdAtMillis = 0;
+    ac.lastUsedAtMillis = 0;
+    ac.justCreatedKey = '';
+    showToast('Assistant connector key revoked');
+  } catch (err) {
+    if (authSessionGeneration !== gen || state.user?.uid !== uid) return;
+    ac.error = err?.message || 'Could not revoke assistant connector key.';
+    showToast(ac.error);
+  } finally {
+    ac.busy = false;
+    if (authSessionGeneration === gen && state.user?.uid === uid) {
+      render();
+    }
+  }
+}
+
+function renderAssistantConnectorCard() {
+  const uid = state.user?.uid || '';
+  const isSignedInCloud = Boolean(uid) && !state.isLocalWorkspace;
+  const ac = state.assistantConnector;
+  const endpointUrl = ac.endpoint || `${getAssistantConnectorBaseUrl()}/v1/assistant/summary`;
+
+  if (isSignedInCloud && ac.loadedUid !== uid && !ac.loading) {
+    queueMicrotask(() => {
+      loadAssistantConnectorStatus();
+    });
+  }
+
+  const formatTimestamp = (ms) => {
+    if (!ms || ms <= 0) return '';
+    try {
+      return new Date(ms).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit'
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  return el(
+    'div',
+    { className: 'card stack-md' },
+    el(
+      'div',
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        icon('link', 18),
+        el('h2', { className: 'heading-md' }, 'Assistant connector')
+      ),
+      el(
+        'span',
+        {
+          className: !isSignedInCloud
+            ? 'badge badge-neutral'
+            : ac.hasKey
+              ? 'badge badge-tertiary'
+              : 'badge badge-neutral'
+        },
+        !isSignedInCloud
+          ? 'Sign-In Required'
+          : ac.loading && ac.loadedUid !== uid
+            ? 'Checking…'
+            : ac.hasKey
+              ? 'Read-Only Active'
+              : 'Not Created'
+      )
+    ),
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+      'Create a personal read-only API key so your assistant (such as Tofu) can read your classes, assignments, and today/focus summary without opening a browser. Scoped strictly to your account, read-only, never includes your Canvas token, and revocable anytime.'
+    ),
+    !isSignedInCloud
+      ? el(
+          'div',
+          { className: 'info-callout', style: { fontSize: '13px' } },
+          'Sign in to Cloud Sync above to create a personal read-only assistant connector key.'
+        )
+      : el(
+          'div',
+          { className: 'stack-sm' },
+          ac.error
+            ? el(
+                'div',
+                {
+                  className: 'info-callout',
+                  role: 'alert',
+                  style: {
+                    fontSize: '13px',
+                    borderColor: 'var(--error)',
+                    color: 'var(--on-error-container)'
+                  }
+                },
+                ac.error
+              )
+            : null,
+          ac.justCreatedKey
+            ? el(
+                'div',
+                { className: 'info-callout stack-sm', style: { gap: '8px' } },
+                el(
+                  'strong',
+                  { style: { fontSize: '13px' } },
+                  'Copy your key now — it is shown once and only its SHA-256 hash is stored.'
+                ),
+                el(
+                  'code',
+                  {
+                    className: 'mono',
+                    style: {
+                      display: 'block',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '12px',
+                      wordBreak: 'break-all',
+                      userSelect: 'all'
+                    }
+                  },
+                  ac.justCreatedKey
+                ),
+                el(
+                  'div',
+                  { className: 'row-wrap', style: { gap: '8px' } },
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-primary btn-sm',
+                      onClick: () => copyText(ac.justCreatedKey, 'Copied read-only assistant key')
+                    },
+                    icon('copy', 15),
+                    'Copy Key'
+                  ),
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-tonal btn-sm',
+                      onClick: () => copyText(endpointUrl, 'Copied read-only endpoint URL')
+                    },
+                    icon('copy', 15),
+                    'Copy Endpoint URL'
+                  ),
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-outline btn-sm',
+                      onClick: () => {
+                        ac.justCreatedKey = '';
+                        render();
+                      }
+                    },
+                    icon('visibilityOff', 15),
+                    'Hide Key'
+                  )
+                ),
+                el(
+                  'span',
+                  { className: 'muted mono', style: { fontSize: '11.5px', wordBreak: 'break-all' } },
+                  `GET ${endpointUrl}  ·  Header: Authorization: Bearer <key>`
+                )
+              )
+            : null,
+          ac.hasKey && !ac.justCreatedKey
+            ? el(
+                'div',
+                { className: 'info-callout stack-sm', style: { gap: '4px', fontSize: '13px' } },
+                el(
+                  'div',
+                  { className: 'row-between', style: { flexWrap: 'wrap', gap: '6px' } },
+                  el('strong', {}, 'Active personal key'),
+                  el('code', { className: 'mono', style: { fontSize: '12px' } }, ac.keyPrefix || 'dt_ak_••••••')
+                ),
+                ac.createdAtMillis
+                  ? el(
+                      'span',
+                      { className: 'muted', style: { fontSize: '12px' } },
+                      `Created ${formatTimestamp(ac.createdAtMillis)}${ac.lastUsedAtMillis ? ` · Last used ${formatTimestamp(ac.lastUsedAtMillis)}` : ' · Not used yet'}`
+                    )
+                  : null,
+                el(
+                  'span',
+                  { className: 'muted mono', style: { fontSize: '11.5px', wordBreak: 'break-all' } },
+                  `GET ${endpointUrl}`
+                )
+              )
+            : null,
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '8px' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: ac.hasKey ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+                disabled: ac.busy,
+                onClick: handleCreateAssistantConnectorKey
+              },
+              icon(ac.hasKey ? 'refresh' : 'lock', 15),
+              ac.busy
+                ? 'Working…'
+                : ac.hasKey
+                  ? 'Rotate Key (Replaces Old)'
+                  : 'Create Read-Only Key'
+            ),
+            ac.hasKey
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    disabled: ac.busy,
+                    onClick: () => copyText(endpointUrl, 'Copied read-only endpoint URL')
+                  },
+                  icon('copy', 15),
+                  'Copy Endpoint'
+                )
+              : null,
+            ac.hasKey
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    style: { color: 'var(--error)', borderColor: 'color-mix(in srgb, var(--error) 45%, var(--outline))' },
+                    disabled: ac.busy,
+                    onClick: handleRevokeAssistantConnectorKey
+                  },
+                  icon('trash', 15),
+                  'Revoke Key'
+                )
+              : null
+          )
+        )
   );
 }
 

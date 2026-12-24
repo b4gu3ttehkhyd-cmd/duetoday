@@ -1,11 +1,11 @@
 import { el, icon } from './dom.js?v=87';
 import { formatFileSize } from './formatters.js?v=34';
 import { markScrollReveal } from './scroll-reveal.js?v=2';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick } from './terms-modal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick } from './terms-modal.js?v=3';
 import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=5';
-import { buildPrivacyContentNodes } from './privacy-content.js?v=3';
-import { buildTermsContentNodes } from './terms-content.js?v=1';
+import { buildPrivacyContentNodes } from './privacy-content.js?v=4';
+import { buildTermsContentNodes } from './terms-content.js?v=2';
 import { buildAccessibilityContentNodes } from './accessibility-content.js?v=2';
 import { playPageSwarmTransition } from './swarm-intro.js?v=9';
 import { attachMobileLandingDeck } from './mobile-landing-deck.js?v=1';
@@ -2144,6 +2144,11 @@ function renderCanvasWalkthroughSection({ onOpenPrivacy, onOpenTerms, onOpenAcce
 
 function renderCommunityAndChangelogSection({ onOpenFeedback }) {
   const updates = [
+    {
+      date: 'Dec 2026',
+      title: 'Optional Read-Only Assistant Connector Key',
+      desc: 'Added an optional Assistant connector card in Account settings so signed-in students can generate a personal read-only API key (shown once, stored only as a SHA-256 hash, never containing Canvas tokens, and revocable anytime) to let a personal assistant read their classes, assignments, and today/focus summary.'
+    },
     {
       date: 'Dec 2026',
       title: 'Android-to-Web Port & Smooth Interactive Sliders',

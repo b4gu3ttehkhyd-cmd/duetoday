@@ -67,12 +67,12 @@
     <main id="main-content" tabindex="-1" class="legal-main">
       <article id="terms-article" data-terms-rev="2026-12-19-v1" class="card legal-card stack-md">
         <!-- TERMS_CONTENT_START (synced from web/js/terms-content.js) -->
-        <div class="legal-header">
+<div class="legal-header">
           <span class="eyebrow">LEGAL &amp; TERMS</span>
           <h1 id="terms-title" class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Terms of Use</h1>
           <p id="terms-subtitle" class="muted" style="margin: 0; font-size: 14.5px;">Plain-language terms for DueToday (duetodays.com), a free, independent HKAA student academic planner with read-only Canvas sync and zero ads.</p>
           <div class="row-wrap" style="gap: 8px; margin-top: 4px;">
-            <span class="badge badge-neutral">Updated December 19, 2026</span>
+            <span class="badge badge-neutral">Updated December 24, 2026</span>
           </div>
         </div>
 
@@ -85,7 +85,7 @@
 
         <section class="legal-section" id="terms-sec-acceptable-use">
           <h2 class="heading-md">2. Acceptable Student Use</h2>
-          <p>You may use DueToday to organize your own classes, Canvas assignments, announcements, grades, focus sessions, and personal study notes. You agree to connect only your own Canvas account using your own Canvas Access Token, and not to attempt to access another student’s data, abuse the read-only sync proxy, or disrupt service for others.</p>
+          <p>You may use DueToday to organize your own classes, Canvas assignments, announcements, grades, focus sessions, and personal study notes. You agree to connect only your own Canvas account using your own Canvas Access Token, and not to attempt to access another student’s data, abuse the read-only sync proxy or assistant connector API, or disrupt service for others.</p>
         </section>
 
         <section class="legal-section" id="terms-sec-academic-responsibility">
@@ -94,8 +94,9 @@
         </section>
 
         <section class="legal-section" id="terms-sec-canvas-token">
-          <h2 class="heading-md">4. Your Device-Only Canvas Token &amp; Shared Computers</h2>
+          <h2 class="heading-md">4. Your Device-Only Canvas Token, Optional Assistant Connector Key &amp; Shared Computers</h2>
           <p>Your Canvas Access Token stays strictly on your own device and is never stored in Cloud Firestore. You are responsible for safeguarding your login and Canvas Access Token. On shared or school computers, use <strong>Session-Only Mode</strong> and sign out when finished. You can disconnect Canvas inside DueToday or revoke your token anytime inside Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>.</p>
+          <p>If you optionally create a personal read-only <strong>Assistant connector</strong> API key in <strong>Account → Assistant connector</strong>, keep that key private and use it only with your own personal assistant. The key grants read-only access to your own synced classes, assignments, and today/focus summary only (never writes, never includes your Canvas token, and never accesses other students), is rate-limited, and can be rotated or revoked anytime in Account settings.</p>
         </section>
 
         <section class="legal-section" id="terms-sec-privacy-accessibility-changes">
@@ -122,6 +123,6 @@
       </article>
     </main>
   </div>
-  <script type="module" src="./js/terms-page.js?v=1"></script>
+  <script type="module" src="./js/terms-page.js?v=2"></script>
 </body>
 </html>
