@@ -11,6 +11,9 @@ import {
   isAllowedFirebaseAppId as workerIsAllowedFirebaseAppId,
   verifyFirebaseIdToken as workerVerifyFirebaseIdToken,
   verifyClientAttestationForAppCheck as workerVerifyAttestation,
+  sha256Hex as workerSha256Hex,
+  handleAssistantKeyManageRequest,
+  handleAssistantReadRequest,
   corsHeadersFor as workerCorsHeadersFor,
   jsonResponse as workerJsonResponse
 } from './worker.js';
@@ -705,4 +708,260 @@ test('L14, L15, L16: bracket summary parsing, cleanCardTitle punctuation, and co
   assert.throws(() => computeSafeOcrDimensions(0, 500));
   assert.throws(() => computeSafeOcrDimensions(20_000, 20_000));
 });
+
+test('Assistant Connector: hash-only storage, read-only per-student summary, revocation, rotation, and rate limits', async () => {
+  workerResetRateLimits();
+  const fakeSaEnv = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      project_id: 'gen-lang-client-0478206806',
+      client_email: 'worker@gen-lang-client-0478206806.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n'
+    })
+  };
+  const cors = workerCorsHeadersFor('https://duetodays.com', fakeSaEnv);
+  const nowMs = Date.UTC(2026, 11, 24, 6, 0, 0); // Dec 24, 2026 14:00 HKT (Thu = day 4)
+
+  // In-memory mock Firestore REST backend
+  const docs = new Map();
+  const fetchedUrls = [];
+  const basePrefix =
+    'https://firestore.googleapis.com/v1/projects/gen-lang-client-0478206806/databases/ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb/documents/';
+
+  // Seed Student A and Student B data
+  docs.set('users/studentA/class_sessions/cls1', {
+    name: `${basePrefix}users/studentA/class_sessions/cls1`,
+    fields: {
+      className: { stringValue: 'AP Calculus' },
+      courseCode: { stringValue: 'MATH-301' },
+      location: { stringValue: 'C204' },
+      instructor: { stringValue: 'Mr. Lee' },
+      dayOfWeek: { integerValue: '4' },
+      startMinuteOfDay: { integerValue: '540' },
+      endMinuteOfDay: { integerValue: '600' }
+    }
+  });
+  docs.set('users/studentA/courses/c1', {
+    name: `${basePrefix}users/studentA/courses/c1`,
+    fields: {
+      courseId: { stringValue: 'c1' },
+      name: { stringValue: 'AP Calculus' },
+      courseCode: { stringValue: 'MATH-301' },
+      currentScore: { doubleValue: 94.5 },
+      currentGrade: { stringValue: 'A' }
+    }
+  });
+  docs.set('users/studentA/academic_items/hw1', {
+    name: `${basePrefix}users/studentA/academic_items/hw1`,
+    fields: {
+      itemId: { stringValue: 'hw1' },
+      courseId: { stringValue: 'c1' },
+      courseName: { stringValue: 'AP Calculus' },
+      title: { stringValue: 'Derivatives Worksheet' },
+      itemType: { stringValue: 'ASSIGNMENT' },
+      dueAtMillis: { integerValue: String(nowMs - 3600_000) },
+      allDay: { booleanValue: false },
+      localCompleted: { booleanValue: false },
+      canvasSubmitted: { booleanValue: false },
+      canvasGraded: { booleanValue: false },
+      canvasMissing: { booleanValue: true },
+      htmlUrl: { stringValue: 'https://hkaa.instructure.com/courses/1/assignments/10' },
+      descriptionPlain: { stringValue: 'Complete problems 1-12.' }
+    }
+  });
+  docs.set('users/studentB/academic_items/secretB', {
+    name: `${basePrefix}users/studentB/academic_items/secretB`,
+    fields: {
+      itemId: { stringValue: 'secretB' },
+      courseId: { stringValue: 'cB' },
+      courseName: { stringValue: 'Other Student Class' },
+      title: { stringValue: 'Student B Private Assignment' },
+      localCompleted: { booleanValue: false }
+    }
+  });
+
+  const mockFetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    fetchedUrls.push(`${init.method || 'GET'} ${urlStr}`);
+    assert.ok(urlStr.startsWith(basePrefix), `Unexpected URL: ${urlStr}`);
+    const parsed = new URL(urlStr);
+    const relPath = decodeURIComponent(parsed.pathname.slice(parsed.pathname.indexOf('/documents/') + '/documents/'.length));
+    const method = (init.method || 'GET').toUpperCase();
+
+    if (method === 'PATCH') {
+      const body = JSON.parse(init.body || '{}');
+      const existing = docs.get(relPath) || { name: `${basePrefix}${relPath}`, fields: {} };
+      existing.fields = { ...existing.fields, ...(body.fields || {}) };
+      docs.set(relPath, existing);
+      return new Response(JSON.stringify(existing), { status: 200 });
+    }
+
+    if (method === 'GET') {
+      if (docs.has(relPath)) {
+        return new Response(JSON.stringify(docs.get(relPath)), { status: 200 });
+      }
+      const prefix = `${relPath}/`;
+      const matches = [];
+      for (const [k, v] of docs.entries()) {
+        if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) {
+          matches.push(v);
+        }
+      }
+      if (matches.length > 0 || parsed.searchParams.has('pageSize')) {
+        return new Response(JSON.stringify({ documents: matches }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { message: 'Not found' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ error: { message: 'Unsupported' } }), { status: 405 });
+  };
+
+  const opts = {
+    fetchImpl: mockFetch,
+    verifyIdTokenImpl: async (token) => {
+      if (token === 'valid-firebase-token-studentA') return { uid: 'studentA' };
+      throw new Error('Invalid token');
+    },
+    getAccessTokenImpl: async () => 'mock-sa-oauth-token',
+    nowMs
+  };
+
+  // 1. Create read-only key for studentA -> shown once, ONLY hash stored in Firestore
+  const createReq = new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/assistant/key', {
+    method: 'POST',
+    headers: {
+      Origin: 'https://duetodays.com',
+      Authorization: 'Bearer valid-firebase-token-studentA',
+      'CF-Connecting-IP': '203.0.113.10'
+    }
+  });
+  const createRes = await handleAssistantKeyManageRequest(createReq, fakeSaEnv, cors, 'https://duetodays.com', opts);
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  assert.match(created.apiKey, /^dt_ak_[A-Za-z0-9_-]{32,}$/);
+  assert.equal(created.readOnly, true);
+
+  const keyHash = await workerSha256Hex(created.apiKey);
+  const storedKeyDoc = docs.get(`assistant_connector_keys/${keyHash}`);
+  assert.ok(storedKeyDoc, 'Key hash document must be stored');
+  assert.equal(storedKeyDoc.fields.uid.stringValue, 'studentA');
+  assert.ok(!JSON.stringify(storedKeyDoc).includes(created.apiKey), 'Plaintext key must NEVER be stored server-side');
+
+  // GET /assistant/key must NOT return the plaintext key again
+  const statusReq = new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/assistant/key', {
+    method: 'GET',
+    headers: {
+      Origin: 'https://duetodays.com',
+      Authorization: 'Bearer valid-firebase-token-studentA',
+      'CF-Connecting-IP': '203.0.113.10'
+    }
+  });
+  const statusRes = await handleAssistantKeyManageRequest(statusReq, fakeSaEnv, cors, 'https://duetodays.com', opts);
+  assert.equal(statusRes.status, 200);
+  const statusBody = await statusRes.json();
+  assert.equal(statusBody.hasKey, true);
+  assert.equal(statusBody.apiKey, undefined);
+
+  // 2. Read-only GET /v1/assistant/summary returns ONLY studentA's classes, assignments, and today/focus summary
+  const readReq = new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary?tz=Asia/Hong_Kong', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${created.apiKey}`,
+      'CF-Connecting-IP': '203.0.113.20'
+    }
+  });
+  const readRes = await handleAssistantReadRequest(readReq, fakeSaEnv, cors, opts);
+  assert.equal(readRes.status, 200);
+  assert.match(readRes.headers.get('Cache-Control') || '', /no-store/);
+  const summary = await readRes.json();
+  assert.equal(summary.readOnly, true);
+  assert.equal(summary.classes.length, 1);
+  assert.equal(summary.classes[0].className, 'AP Calculus');
+  assert.equal(summary.assignments.length, 1);
+  assert.equal(summary.assignments[0].title, 'Derivatives Worksheet');
+  assert.equal(summary.assignments[0].isOverdue, true);
+  assert.equal(summary.assignments[0].descriptionLink, 'https://hkaa.instructure.com/courses/1/assignments/10');
+  assert.equal(summary.todaySummary.overdueCount, 1);
+  assert.equal(summary.todaySummary.classesTodayCount, 1);
+  assert.equal(summary.focusSummary.recommendedFocusItem.title, 'Derivatives Worksheet');
+  assert.ok(!JSON.stringify(summary).includes('Student B'), 'Must never leak another student data');
+  assert.ok(!fetchedUrls.some((u) => u.includes('/integrations/')), 'Must never read integrations/canvas');
+  assert.ok(!fetchedUrls.some((u) => u.includes('/studentB/')), 'Must never read another student uid');
+
+  // 3. Rejects non-GET writes, query-string keys, and invalid keys
+  const postRead = await handleAssistantReadRequest(
+    new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${created.apiKey}`, 'CF-Connecting-IP': '203.0.113.20' }
+    }),
+    fakeSaEnv,
+    cors,
+    opts
+  );
+  assert.equal(postRead.status, 405);
+
+  const queryKeyRead = await handleAssistantReadRequest(
+    new Request(`https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary?key=${created.apiKey}`, {
+      method: 'GET',
+      headers: { 'CF-Connecting-IP': '203.0.113.20' }
+    }),
+    fakeSaEnv,
+    cors,
+    opts
+  );
+  assert.equal(queryKeyRead.status, 400);
+
+  const badKeyRead = await handleAssistantReadRequest(
+    new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer dt_ak_invalidinvalidinvalidinvalidinvalidinvalid', 'CF-Connecting-IP': '203.0.113.21' }
+    }),
+    fakeSaEnv,
+    cors,
+    opts
+  );
+  assert.equal(badKeyRead.status, 401);
+
+  // 4. Revoking the key immediately invalidates future reads
+  const revokeReq = new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/assistant/key', {
+    method: 'DELETE',
+    headers: {
+      Origin: 'https://duetodays.com',
+      Authorization: 'Bearer valid-firebase-token-studentA',
+      'CF-Connecting-IP': '203.0.113.10'
+    }
+  });
+  const revokeRes = await handleAssistantKeyManageRequest(revokeReq, fakeSaEnv, cors, 'https://duetodays.com', opts);
+  assert.equal(revokeRes.status, 200);
+
+  const afterRevokeRes = await handleAssistantReadRequest(
+    new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${created.apiKey}`, 'CF-Connecting-IP': '203.0.113.20' }
+    }),
+    fakeSaEnv,
+    cors,
+    opts
+  );
+  assert.equal(afterRevokeRes.status, 401);
+
+  // 5. Rate limiting blocks excessive invalid attempts with 429 + Retry-After
+  workerResetRateLimits();
+  let lastStatus = 401;
+  let retryAfter = null;
+  for (let i = 0; i < 16; i++) {
+    const r = await handleAssistantReadRequest(
+      new Request('https://duetoday-canvas-proxy.jeffreythepie.workers.dev/v1/assistant/summary', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bad_key', 'CF-Connecting-IP': '203.0.113.99' }
+      }),
+      fakeSaEnv,
+      cors,
+      opts
+    );
+    lastStatus = r.status;
+    retryAfter = r.headers.get('Retry-After');
+  }
+  assert.equal(lastStatus, 429);
+  assert.ok(Number(retryAfter) >= 1);
+});
+
 

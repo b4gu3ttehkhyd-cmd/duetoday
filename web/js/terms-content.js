@@ -9,15 +9,15 @@
  */
 
 export const TERMS_OF_USE_CONTENT = {
-  revision: '2026-12-19-v1',
+  revision: '2026-12-24-v2',
   eyebrow: 'LEGAL & TERMS',
   title: 'Terms of Use',
   subtitle:
     'Plain-language terms for DueToday (duetodays.com), a free, independent HKAA student academic planner with read-only Canvas sync and zero ads.',
-  updatedDate: 'Updated December 19, 2026',
+  updatedDate: 'Updated December 24, 2026',
   contactEmail: 'duetodaysupport@gmail.com',
   badges: [
-    { label: 'Updated December 19, 2026', tone: 'neutral' }
+    { label: 'Updated December 24, 2026', tone: 'neutral' }
   ],
   sections: [
     {
@@ -36,7 +36,7 @@ export const TERMS_OF_USE_CONTENT = {
       heading: '2. Acceptable Student Use',
       paragraphs: [
         [
-          'You may use DueToday to organize your own classes, Canvas assignments, announcements, grades, focus sessions, and personal study notes. You agree to connect only your own Canvas account using your own Canvas Access Token, and not to attempt to access another student’s data, abuse the read-only sync proxy, or disrupt service for others.'
+          'You may use DueToday to organize your own classes, Canvas assignments, announcements, grades, focus sessions, and personal study notes. You agree to connect only your own Canvas account using your own Canvas Access Token, and not to attempt to access another student’s data, abuse the read-only sync proxy or assistant connector API, or disrupt service for others.'
         ]
       ]
     },
@@ -51,7 +51,7 @@ export const TERMS_OF_USE_CONTENT = {
     },
     {
       id: 'canvas-token',
-      heading: '4. Your Device-Only Canvas Token & Shared Computers',
+      heading: '4. Your Device-Only Canvas Token, Optional Assistant Connector Key & Shared Computers',
       paragraphs: [
         [
           'Your Canvas Access Token stays strictly on your own device and is never stored in Cloud Firestore. You are responsible for safeguarding your login and Canvas Access Token. On shared or school computers, use ',
@@ -59,6 +59,13 @@ export const TERMS_OF_USE_CONTENT = {
           ' and sign out when finished. You can disconnect Canvas inside DueToday or revoke your token anytime inside Canvas under ',
           { strong: 'Account/Profile → Settings → Approved Integrations' },
           '.'
+        ],
+        [
+          'If you optionally create a personal read-only ',
+          { strong: 'Assistant connector' },
+          ' API key in ',
+          { strong: 'Account → Assistant connector' },
+          ', keep that key private and use it only with your own personal assistant. The key grants read-only access to your own synced classes, assignments, and today/focus summary only (never writes, never includes your Canvas token, and never accesses other students), is rate-limited, and can be rotated or revoked anytime in Account settings.'
         ]
       ]
     },

@@ -10,15 +10,15 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-19-v5',
+  revision: '2026-12-24-v6',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
     'Plain-language summary first, followed by the full policy verified against DueToday’s code.',
-  updatedDate: 'Updated December 19, 2026',
+  updatedDate: 'Updated December 24, 2026',
   contactEmail: 'duetodaysupport@gmail.com',
   badges: [
-    { label: 'Updated December 19, 2026', tone: 'neutral' },
+    { label: 'Updated December 24, 2026', tone: 'neutral' },
     { label: 'Zero Ads / Device-Only Canvas Tokens', tone: 'tertiary' },
     { label: 'Self-Serve Account Deletion', tone: 'neutral' }
   ],
@@ -170,12 +170,22 @@ export const PRIVACY_POLICY_CONTENT = {
         ],
         [
           'The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your device. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.'
+        ],
+        [
+          { strong: 'Optional Read-Only Assistant Connector Key: ' },
+          'Signed-in students may optionally create a personal read-only API key in ',
+          { strong: 'Account → Assistant connector' },
+          ' so a personal assistant can read their own synced classes, assignments, and today/focus summary without a browser. The plaintext key is shown once upon creation, never logged, and ',
+          { strong: 'only its one-way SHA-256 hash is stored server-side' },
+          ' in an admin-only Firestore record. The connector is strictly read-only (',
+          { code: 'GET' },
+          ' only), rate-limited, isolated to your own Firebase user ID, never includes or accesses your Canvas Access Token, and can be rotated or revoked anytime.'
         ]
       ]
     },
     {
       id: 'your-controls',
-      heading: '5. Your Controls: Disconnect Canvas & Delete Your Account',
+      heading: '5. Your Controls: Disconnect Canvas, Revoke Connector Key & Delete Your Account',
       paragraphs: [['You stay in control of your connection and data at all times:']],
       bullets: [
         [
@@ -195,10 +205,16 @@ export const PRIVACY_POLICY_CONTENT = {
           '.'
         ],
         [
+          { strong: 'Revoke your Assistant connector key anytime: ' },
+          'Open ',
+          { strong: 'Account → Assistant connector → Revoke Key' },
+          ' (or rotate it to generate a new key and automatically invalidate the old one). Revoked keys are rejected immediately.'
+        ],
+        [
           { strong: 'Delete your data & account: ' },
           'Open ',
           { strong: 'Account → Your Data & Privacy → Delete My Data & Account' },
-          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
+          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), revoke any active Assistant connector key, wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
         ]
       ]
     },

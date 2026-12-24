@@ -1,6 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=87';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick } from './terms-modal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick } from './terms-modal.js?v=3';
 import {
   COURSE_PALETTE,
   courseColor,
