@@ -26,10 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
@@ -70,6 +73,8 @@ import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
+import com.example.ui.components.HelpfulEmptyStateCard
+import com.example.ui.components.SkeletonTaskCard
 import com.example.ui.components.swarmTarget
 import com.example.ui.theme.OdometerText
 import androidx.compose.foundation.clickable
@@ -117,6 +122,7 @@ fun TodayScreen(
     onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
     onOpenAllAnnouncements: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -220,9 +226,9 @@ fun TodayScreen(
                         }
                         Text(
                             text = when {
-                                uiState.account.isConnected -> stringResource(
-                                    R.string.today_last_synced,
-                                    DueDateFormatter.formatRelativeSyncTime(uiState.account.lastSyncEpochMillis, nowMillis)
+                                uiState.account.isConnected -> DueDateFormatter.formatUpdatedAgoLabel(
+                                    uiState.account.lastSyncEpochMillis,
+                                    nowMillis
                                 )
                                 uiState.allItems.isNotEmpty() -> stringResource(R.string.account_google_sync_active)
                                 else -> stringResource(R.string.today_not_synced)
@@ -235,11 +241,39 @@ fun TodayScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+
+                IconButton(
+                    onClick = onOpenSearch,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("today_search_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                style = GlassSurfaceStyle.BUTTON,
+                                cornerRadiusDp = 20.dp,
+                                elevation = 1.dp
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.workspace_search_open_cd),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
 
                 IconButton(
                     onClick = onOpenWidgetStudio,
-                    modifier = Modifier.testTag("today_widgets_button")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("today_widgets_button")
                 ) {
                     Box(
                         modifier = Modifier
@@ -261,7 +295,7 @@ fun TodayScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
                 if (uiState.account.isConnected) {
                     FilledTonalButton(
@@ -716,43 +750,40 @@ fun TodayScreen(
             }
         }
 
-        if (uiState.dueTodayPendingItems.isEmpty()) {
+        if (uiState.isSyncing && uiState.allItems.isEmpty()) {
+            items(count = 3, key = { idx -> "today_skeleton_$idx" }, contentType = { "skeleton" }) {
+                SkeletonTaskCard()
+            }
+        } else if (uiState.dueTodayPendingItems.isEmpty()) {
             item(key = "all_caught_up_card", contentType = "empty_card") {
-                Box(
+                HelpfulEmptyStateCard(
+                    icon = Icons.Outlined.CheckCircle,
+                    title = stringResource(R.string.today_all_caught_up_title),
+                    body = if (uiState.allItems.isNotEmpty()) {
+                        stringResource(R.string.today_nothing_else_due_connected)
+                    } else {
+                        stringResource(R.string.today_nothing_else_due_unconnected)
+                    },
+                    primaryActionLabel = if (uiState.account.isConnected || uiState.allItems.isNotEmpty()) {
+                        stringResource(R.string.today_due_all_deadlines)
+                    } else {
+                        stringResource(R.string.today_link_canvas_cta)
+                    },
+                    primaryActionIcon = if (uiState.account.isConnected || uiState.allItems.isNotEmpty()) {
+                        Icons.Outlined.EventNote
+                    } else {
+                        Icons.Outlined.Link
+                    },
+                    onPrimaryAction = if (uiState.account.isConnected || uiState.allItems.isNotEmpty()) {
+                        onOpenScheduleTab
+                    } else {
+                        onOpenConnect
+                    },
+                    primaryActionTestTag = "today_empty_due_action",
                     modifier = Modifier
-                        .fillMaxWidth()
                         .swarmTarget(id = "today_all_caught_up_card", cornerDp = 24f)
                         .tabStaggeredEntrance(8)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(24.dp),
-                            style = GlassSurfaceStyle.SUBTLE_CARD,
-                            cornerRadiusDp = 24.dp,
-                            elevation = 1.dp
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.today_all_caught_up_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (uiState.allItems.isNotEmpty()) {
-                                stringResource(R.string.today_nothing_else_due_connected)
-                            } else {
-                                stringResource(R.string.today_nothing_else_due_unconnected)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                )
             }
         } else {
             itemsIndexed(

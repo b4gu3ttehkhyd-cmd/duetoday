@@ -86,6 +86,50 @@ data class CanvasAssignmentSubmissionDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CanvasAttachmentDto(
+    val id: Long? = null,
+    @Json(name = "display_name") val displayName: String? = null,
+    val filename: String? = null,
+    @Json(name = "content-type") val contentType: String? = null,
+    @Json(name = "content_type") val contentTypeAlt: String? = null,
+    @Json(name = "mime_class") val mimeClass: String? = null,
+    val size: Long? = null,
+    val url: String? = null,
+    @Json(name = "html_url") val htmlUrl: String? = null,
+    @Json(name = "locked_for_user") val lockedForUser: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasFileDto(
+    val id: Long,
+    @Json(name = "display_name") val displayName: String? = null,
+    val filename: String? = null,
+    @Json(name = "content-type") val contentType: String? = null,
+    @Json(name = "content_type") val contentTypeAlt: String? = null,
+    @Json(name = "mime_class") val mimeClass: String? = null,
+    val size: Long? = null,
+    val url: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    @Json(name = "modified_at") val modifiedAt: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "hidden_for_user") val hiddenForUser: Boolean? = null,
+    @Json(name = "locked_for_user") val lockedForUser: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasPageDto(
+    @Json(name = "page_id") val pageId: Long? = null,
+    val url: String? = null,
+    val title: String? = null,
+    val body: String? = null,
+    val published: Boolean? = null,
+    @Json(name = "front_page") val frontPage: Boolean? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "html_url") val htmlUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CanvasAssignmentDto(
     val id: Long,
     val name: String? = null,
@@ -97,6 +141,7 @@ data class CanvasAssignmentDto(
     @Json(name = "is_quiz_assignment") val isQuizAssignment: Boolean? = null,
     @Json(name = "submission_types") val submissionTypes: List<String>? = null,
     val submission: CanvasAssignmentSubmissionDto? = null,
+    val attachments: List<CanvasAttachmentDto>? = null,
     val published: Boolean? = null
 )
 

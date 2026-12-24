@@ -75,4 +75,43 @@ interface CanvasApiService {
         @Query("active_only") activeOnly: Boolean = true,
         @Query("per_page") perPage: Int = 50
     ): List<CanvasAnnouncementDto>
+
+    @GET("api/v1/courses/{courseId}/assignments/{assignmentId}")
+    suspend fun getAssignmentDetail(
+        @Path("courseId") courseId: Long,
+        @Path("assignmentId") assignmentId: Long
+    ): CanvasAssignmentDto
+
+    @GET("api/v1/courses/{courseId}/files/{fileId}")
+    suspend fun getCourseFileMetadata(
+        @Path("courseId") courseId: Long,
+        @Path("fileId") fileId: Long
+    ): CanvasFileDto
+
+    @GET("api/v1/files/{fileId}")
+    suspend fun getFileMetadata(
+        @Path("fileId") fileId: Long
+    ): CanvasFileDto
+
+    @GET("api/v1/courses/{courseId}/pages")
+    suspend fun getCoursePages(
+        @Path("courseId") courseId: Long,
+        @Query("per_page") perPage: Int = 100,
+        @Query("sort") sort: String = "updated_at",
+        @Query("order") order: String = "desc"
+    ): List<CanvasPageDto>
+
+    @GET("api/v1/courses/{courseId}/pages/{pageUrl}")
+    suspend fun getCoursePageDetail(
+        @Path("courseId") courseId: Long,
+        @Path("pageUrl") pageUrl: String
+    ): CanvasPageDto
+
+    @GET("api/v1/courses/{courseId}/files")
+    suspend fun getCourseFiles(
+        @Path("courseId") courseId: Long,
+        @Query("per_page") perPage: Int = 100,
+        @Query("sort") sort: String = "updated_at",
+        @Query("order") order: String = "desc"
+    ): List<CanvasFileDto>
 }

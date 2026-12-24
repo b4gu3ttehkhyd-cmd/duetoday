@@ -1,7 +1,18 @@
 package com.example.ui.screens
 
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +31,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,14 +41,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Grade
 import androidx.compose.material.icons.outlined.HourglassBottom
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
@@ -71,12 +87,25 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.SubmissionComment
 import com.example.data.local.SubmissionCommentCodec
+import com.example.data.remote.CanvasFileItem
+import com.example.data.remote.CanvasPreviewKind
+import com.example.data.repository.CoursePageSummary
+import com.example.data.repository.DownloadedCanvasFile
 import com.example.data.security.UrlSecurityValidator
+import com.example.ui.AssignmentDetailExtrasUiState
+import com.example.ui.components.CanvasFilePreviewDialog
+import com.example.ui.components.CanvasFileRowCard
+import com.example.ui.components.CourseResourceMode
+import com.example.ui.components.CourseResourcePanelContent
+import com.example.ui.components.ExternalLinkCardsColumn
+import com.example.ui.components.SkeletonTaskCard
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
@@ -85,6 +114,7 @@ import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.detailSectionEntrance
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -101,11 +131,30 @@ fun AssignmentDetailScreen(
     isRefreshingSubmission: Boolean = false,
     canRefreshSubmission: Boolean = false,
     onRefreshSubmission: () -> Unit = {},
+    schoolHost: String = "",
+    hasLocalCanvasToken: Boolean = false,
+    extrasState: AssignmentDetailExtrasUiState = AssignmentDetailExtrasUiState(),
+    onDownloadFile: (CanvasFileItem, (DownloadedCanvasFile) -> Unit) -> Unit = { _, _ -> },
+    onPreviewFile: (CanvasFileItem, CanvasPreviewKind) -> Unit = { _, _ -> },
+    onCloseFilePreview: () -> Unit = {},
+    onOpenCourseResources: (String, CourseResourceMode) -> Unit = { _, _ -> },
+    onCloseCourseResources: () -> Unit = {},
+    onSwitchCourseResourceMode: (CourseResourceMode) -> Unit = {},
+    onCoursePagesQueryChange: (String) -> Unit = {},
+    onCourseFilesQueryChange: (String) -> Unit = {},
+    onOpenCoursePage: (CoursePageSummary) -> Unit = {},
+    onBackToCoursePagesList: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val reducedMotion = rememberReducedMotionEnabled()
     var copiedJustNow by remember { mutableStateOf(false) }
+
+    // Hoisted scroll states preserve scroll position across background re-renders, search, and View/Download taps
+    val detailScrollState = rememberScrollState()
+    val coursePagesListState = rememberLazyListState()
+    val courseFilesListState = rememberLazyListState()
 
     LaunchedEffect(copiedJustNow) {
         if (copiedJustNow) {
@@ -118,6 +167,8 @@ fun AssignmentDetailScreen(
     val courseTitle = course?.name?.takeIf { it.isNotBlank() } ?: item.courseName
     val courseCode = course?.courseCode?.takeIf { it.isNotBlank() && !it.equals(courseTitle, ignoreCase = true) }
     val hasSafeUrl = UrlSecurityValidator.isSafeExternalWebUrl(item.htmlUrl)
+    val hasNumericCourseId = item.courseId.trim().toLongOrNull() != null
+    val canBrowseCourseResources = hasLocalCanvasToken && hasNumericCourseId
 
     val isMissing = DueDateFormatter.isItemMissingOnly(item)
     val isGradedMissing = DueDateFormatter.isItemGradedMissing(item)
@@ -135,8 +186,8 @@ fun AssignmentDetailScreen(
         else if (item.isDone) null
         else DueDateFormatter.formatCountdownBadge(item.dueAtMillis, item.isAllDay, isDone = false)
     }
-    val dueFormatted = remember(item.dueAtMillis, item.isAllDay) {
-        item.dueAtMillis?.let { DueDateFormatter.formatFullDueDateTime(it, item.isAllDay) }
+    val dueFormatted = remember(item.dueAtMillis, item.isAllDay, item.isDone) {
+        item.dueAtMillis?.let { DueDateFormatter.formatDueDateWithRelative(it, item.isAllDay, item.isDone) }
     }
     val gradedAtFormatted = remember(item.gradedAtMillis) {
         item.gradedAtMillis?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
@@ -175,12 +226,46 @@ fun AssignmentDetailScreen(
         if (courseCode != null) "$itemTypeLabel, $courseCode" else null
     }
 
+    val openExternalSafeUrl: (String) -> Unit = { url ->
+        if (UrlSecurityValidator.isSafeExternalWebUrl(url)) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
+    }
+
     val openCanvasUrl: () -> Unit = {
         val safeUrl = item.htmlUrl
-        if (!safeUrl.isNullOrBlank() && UrlSecurityValidator.isSafeExternalWebUrl(safeUrl)) {
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                context.startActivity(intent)
+        if (!safeUrl.isNullOrBlank()) {
+            openExternalSafeUrl(safeUrl)
+        }
+    }
+
+    val saveAndOpenDownloadedFile: (DownloadedCanvasFile) -> Unit = { downloaded ->
+        saveCopyToDownloadsQuietly(context, downloaded)
+        openLocalFileWithChooser(context, downloaded)
+    }
+
+    val triggerOneTapDownload: (CanvasFileItem) -> Unit = { file ->
+        onDownloadFile(file) { downloaded ->
+            saveAndOpenDownloadedFile(downloaded)
+        }
+    }
+
+    val richContent = if (extrasState.itemId == item.id) extrasState.richContent else null
+    val effectiveDescription = richContent?.descriptionPlain?.takeIf { it.isNotBlank() } ?: item.descriptionPlain
+    val attachedFiles = richContent?.files.orEmpty()
+    val extractedLinks = richContent?.links.orEmpty()
+    val isCoursePanelOpen = extrasState.coursePanel.isOpen
+
+    if (isCoursePanelOpen) {
+        BackHandler {
+            if (!extrasState.coursePanel.activePageSlug.isNullOrBlank()) {
+                onBackToCoursePagesList()
+            } else {
+                onCloseCourseResources()
             }
         }
     }
@@ -298,7 +383,7 @@ fun AssignmentDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(detailScrollState)
                             .padding(horizontal = 20.dp)
                             .padding(top = 4.dp, bottom = 28.dp)
                             .navigationBarsPadding(),
@@ -597,10 +682,10 @@ fun AssignmentDetailScreen(
                                     }
                                 }
 
-                                if (item.descriptionPlain.isNotBlank()) {
+                                if (effectiveDescription.isNotBlank()) {
                                     SelectionContainer {
                                         Text(
-                                            text = item.descriptionPlain.trim(),
+                                            text = effectiveDescription.trim(),
                                             style = MaterialTheme.typography.bodyLarge,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.testTag("assignment_detail_description")
@@ -613,6 +698,168 @@ fun AssignmentDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.testTag("assignment_detail_description_empty")
                                     )
+                                }
+                            }
+                        }
+
+                        // Assignment Files, External Link Cards & Course Pages / Files Browser Triggers
+                        val showResourcesCard = canBrowseCourseResources ||
+                            attachedFiles.isNotEmpty() ||
+                            extractedLinks.isNotEmpty() ||
+                            (extrasState.itemId == item.id && extrasState.isLoadingContent)
+                        if (showResourcesCard) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .detailSectionEntrance(index = instructionsSectionIndex + 1, key = item.id)
+                                    .liquidGlassSurface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        style = GlassSurfaceStyle.CARD,
+                                        cornerRadiusDp = 24.dp,
+                                        elevation = 2.dp
+                                    )
+                                    .testTag("assignment_resources_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AttachFile,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.assignment_files_links_heading),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        if (attachedFiles.isNotEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.assignment_files_tap_hint),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    // In-assignment Course Pages & Files Liquid Glass buttons
+                                    if (canBrowseCourseResources) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            LiquidGlassButton(
+                                                onClick = { onOpenCourseResources(item.courseId, CourseResourceMode.PAGES) },
+                                                primary = false,
+                                                minHeight = 46.dp,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("assignment_open_course_pages")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Description,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(stringResource(R.string.course_panel_pages))
+                                            }
+                                            LiquidGlassButton(
+                                                onClick = { onOpenCourseResources(item.courseId, CourseResourceMode.FILES) },
+                                                primary = false,
+                                                minHeight = 46.dp,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("assignment_open_course_files")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.FolderOpen,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(stringResource(R.string.course_panel_files))
+                                            }
+                                        }
+                                    }
+
+                                    if (extrasState.itemId == item.id && extrasState.isLoadingContent && attachedFiles.isEmpty() && extractedLinks.isEmpty()) {
+                                        SkeletonTaskCard()
+                                    }
+
+                                    if (attachedFiles.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("assignment_attached_files_list"),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            attachedFiles.forEach { file ->
+                                                CanvasFileRowCard(
+                                                    file = file,
+                                                    hasLocalCanvasToken = hasLocalCanvasToken,
+                                                    transferState = extrasState.fileTransfers[file.fileId],
+                                                    fallbackCanvasUrl = item.htmlUrl,
+                                                    onDownloadFile = triggerOneTapDownload,
+                                                    onPreviewFile = onPreviewFile,
+                                                    onOpenUrl = openExternalSafeUrl
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (extractedLinks.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("assignment_links_list"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Link,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.assignment_links_subheading, extractedLinks.size),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            ExternalLinkCardsColumn(
+                                                links = extractedLinks,
+                                                onOpenUrl = openExternalSafeUrl
+                                            )
+                                        }
+                                    }
+
+                                    val richError = richContent?.fetchError.orEmpty()
+                                    if (richError.isNotBlank() && attachedFiles.isEmpty() && extractedLinks.isEmpty()) {
+                                        Text(
+                                            text = richError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -993,8 +1240,105 @@ fun AssignmentDetailScreen(
                         }
                     }
                 }
+
+                // In-assignment Course Pages & Files Panel (one-shot gentle slide/fade entrance, preserved scroll)
+                AnimatedVisibility(
+                    visible = isCoursePanelOpen,
+                    enter = if (reducedMotion) {
+                        fadeIn(tween(120))
+                    } else {
+                        slideInHorizontally(
+                            animationSpec = tween(durationMillis = 340, easing = DueTodayMotion.EaseOutExpo)
+                        ) { width -> (width * 0.08f).toInt() } +
+                            fadeIn(tween(durationMillis = 300, easing = DueTodayMotion.EaseOutExpo))
+                    },
+                    exit = if (reducedMotion) {
+                        fadeOut(tween(100))
+                    } else {
+                        slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 160, easing = DueTodayMotion.EaseInOutStandard)
+                        ) { width -> (width * 0.06f).toInt() } +
+                            fadeOut(tween(durationMillis = 160, easing = DueTodayMotion.EaseInOutStandard))
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 780.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        CourseResourcePanelContent(
+                            courseTitle = courseTitle,
+                            courseId = item.courseId,
+                            schoolHost = schoolHost,
+                            fallbackExternalUrl = item.htmlUrl,
+                            hasLocalCanvasToken = hasLocalCanvasToken,
+                            panelState = extrasState.coursePanel,
+                            fileTransfers = extrasState.fileTransfers,
+                            pagesListState = coursePagesListState,
+                            filesListState = courseFilesListState,
+                            onClosePanel = onCloseCourseResources,
+                            onSwitchMode = onSwitchCourseResourceMode,
+                            onPagesQueryChange = onCoursePagesQueryChange,
+                            onFilesQueryChange = onCourseFilesQueryChange,
+                            onOpenPage = onOpenCoursePage,
+                            onBackToPagesList = onBackToCoursePagesList,
+                            onDownloadFile = triggerOneTapDownload,
+                            onPreviewFile = onPreviewFile,
+                            onOpenUrl = openExternalSafeUrl
+                        )
+                    }
+                }
             }
         }
+    }
+
+    extrasState.activePreview?.let { preview ->
+        CanvasFilePreviewDialog(
+            downloadedFile = preview.downloadedFile,
+            previewKind = preview.previewKind,
+            onDismiss = onCloseFilePreview,
+            onDownloadOrSave = { saveAndOpenDownloadedFile(preview.downloadedFile) },
+            onOpenExternally = { openLocalFileWithChooser(context, preview.downloadedFile) }
+        )
+    }
+}
+
+private fun saveCopyToDownloadsQuietly(
+    context: android.content.Context,
+    downloaded: DownloadedCanvasFile
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    runCatching {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, downloaded.filename)
+            put(MediaStore.Downloads.MIME_TYPE, downloaded.contentType.ifBlank { "application/octet-stream" })
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+        resolver.openOutputStream(uri)?.use { out ->
+            downloaded.localFile.inputStream().use { input ->
+                input.copyTo(out)
+            }
+        }
+    }
+}
+
+private fun openLocalFileWithChooser(
+    context: android.content.Context,
+    downloaded: DownloadedCanvasFile
+) {
+    runCatching {
+        val authority = "${context.packageName}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, downloaded.localFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, downloaded.contentType.ifBlank { "*/*" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 }
 

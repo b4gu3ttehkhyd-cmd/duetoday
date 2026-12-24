@@ -24,13 +24,18 @@ import com.example.data.local.DueTodayDatabase
 import com.example.data.local.PersonalNoteEntity
 import com.example.data.local.SubmissionCommentCodec
 import com.example.data.remote.CanvasApiService
+import com.example.data.remote.CanvasAssignmentContentParser
 import com.example.data.remote.CanvasAssignmentDto
 import com.example.data.remote.CanvasAssignmentSubmissionDto
 import com.example.data.remote.CanvasCourseDto
 import com.example.data.remote.CanvasDateParser
 import com.example.data.remote.CanvasEnrollmentGradesDto
+import com.example.data.remote.CanvasFileDto
+import com.example.data.remote.CanvasFileItem
+import com.example.data.remote.CanvasPageDto
 import com.example.data.remote.CanvasPlannerItemDto
 import com.example.data.remote.CanvasUserDto
+import com.example.data.remote.ExternalLinkCard
 import com.example.data.remote.FlexiblePlannerSubmissionAdapter
 import com.example.data.focus.FocusTimerStore
 import com.example.data.security.AccountMetadata
@@ -73,9 +78,11 @@ import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.io.File
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.Calendar
@@ -84,10 +91,63 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 private const val TAG = "CanvasRepository"
+private const val MAX_CANVAS_FILE_DOWNLOAD_BYTES = 60L * 1024L * 1024L
 
 data class SyncSummary(
     val courseCount: Int,
     val itemCount: Int
+)
+
+@Immutable
+data class AssignmentRichContent(
+    val itemId: String,
+    val descriptionPlain: String = "",
+    val links: List<ExternalLinkCard> = emptyList(),
+    val files: List<CanvasFileItem> = emptyList(),
+    val fetchError: String = ""
+)
+
+@Immutable
+data class CoursePageSummary(
+    val slug: String,
+    val title: String,
+    val updatedAtMillis: Long? = null,
+    val frontPage: Boolean = false,
+    val htmlUrl: String = ""
+)
+
+@Immutable
+data class CoursePagesResult(
+    val pages: List<CoursePageSummary> = emptyList(),
+    val disabled: Boolean = false,
+    val error: String = ""
+)
+
+@Immutable
+data class CoursePageDetail(
+    val slug: String,
+    val title: String,
+    val updatedAtMillis: Long? = null,
+    val bodyPlain: String = "",
+    val links: List<ExternalLinkCard> = emptyList(),
+    val files: List<CanvasFileItem> = emptyList(),
+    val htmlUrl: String = "",
+    val error: String = ""
+)
+
+@Immutable
+data class CourseFilesResult(
+    val files: List<CanvasFileItem> = emptyList(),
+    val disabled: Boolean = false,
+    val error: String = ""
+)
+
+@Immutable
+data class DownloadedCanvasFile(
+    val localFile: File,
+    val contentType: String,
+    val displayName: String,
+    val filename: String
 )
 
 @Immutable
@@ -161,6 +221,7 @@ class CanvasRepository(
                 canvasDao.clearAll()
                 classScheduleDao.deleteAllSessions()
                 personalNoteDao.deleteAllNotes()
+                clearCanvasFilesCache()
                 _geminiChats.value = emptyList()
                 _aiSubscription.value = null
                 _aiPaymentRequest.value = null
@@ -197,6 +258,7 @@ class CanvasRepository(
             canvasDao.clearAll()
             classScheduleDao.deleteAllSessions()
             personalNoteDao.deleteAllNotes()
+            clearCanvasFilesCache()
             _geminiChats.value = emptyList()
             _aiSubscription.value = null
             _aiPaymentRequest.value = null
@@ -889,7 +951,11 @@ class CanvasRepository(
 
     // --- Canvas Connections ---
 
-    suspend fun connectWithAccessToken(rawDomain: String, rawToken: String): Result<SyncSummary> {
+    suspend fun connectWithAccessToken(
+        rawDomain: String,
+        rawToken: String,
+        sessionOnly: Boolean = false
+    ): Result<SyncSummary> {
         val token = rawToken.trim()
         if (token.isEmpty()) {
             return Result.failure(IllegalArgumentException("Paste your Canvas Personal Access Token."))
@@ -897,7 +963,12 @@ class CanvasRepository(
         val baseUrl = UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(rawDomain)
             .getOrElse { return Result.failure(it) }
 
-        return fetchAndCacheCanvasApi(baseUrl = baseUrl, accessToken = token, persistCredentials = true)
+        return fetchAndCacheCanvasApi(
+            baseUrl = baseUrl,
+            accessToken = token,
+            persistCredentials = true,
+            sessionOnly = sessionOnly
+        )
     }
 
     suspend fun syncNow(): Result<SyncSummary> {
@@ -915,6 +986,429 @@ class CanvasRepository(
                 Result.failure(IllegalStateException("No school Canvas account is linked yet."))
             }
         }
+    }
+
+    fun clearCanvasFilesCache() {
+        runCatching {
+            File(appContext.cacheDir, "canvas_files").deleteRecursively()
+        }
+    }
+
+    /**
+     * Fetches full Canvas assignment HTML description + attachments, extracts safe link cards
+     * and Canvas file references, and prefetches file metadata immediately so one-tap downloads
+     * start right away. Device-only token is never sent to Firestore or third-party hosts.
+     */
+    suspend fun fetchAssignmentRichContent(
+        item: AcademicItemEntity
+    ): AssignmentRichContent = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        val schoolHost = meta.schoolHost
+        val fallbackParsed = CanvasAssignmentContentParser.parse(
+            descriptionHtml = null,
+            descriptionPlain = item.descriptionPlain,
+            schoolHost = schoolHost,
+            defaultCourseId = item.courseId
+        )
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank()) {
+            return@withContext AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = fallbackParsed.plainText,
+                links = fallbackParsed.links,
+                files = fallbackParsed.fileRefs
+            )
+        }
+        val secret = credentialsStore.readSecret()?.trim().orEmpty()
+        if (secret.isEmpty()) {
+            return@withContext AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = fallbackParsed.plainText,
+                links = fallbackParsed.links,
+                files = fallbackParsed.fileRefs
+            )
+        }
+        val courseIdLong = item.courseId.toLongOrNull()
+        val assignmentIdLong = extractCanvasAssignmentId(item.id)
+        if (courseIdLong == null || assignmentIdLong == null) {
+            return@withContext AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = fallbackParsed.plainText,
+                links = fallbackParsed.links,
+                files = fallbackParsed.fileRefs
+            )
+        }
+
+        try {
+            val api = createCanvasApiService(meta.baseUrl, secret)
+            val detail = withTimeout(10_000L) {
+                api.getAssignmentDetail(courseId = courseIdLong, assignmentId = assignmentIdLong)
+            }
+            val parsed = CanvasAssignmentContentParser.parse(
+                descriptionHtml = detail.description,
+                descriptionPlain = item.descriptionPlain,
+                attachments = detail.attachments.orEmpty(),
+                schoolHost = schoolHost,
+                defaultCourseId = item.courseId,
+                defaultSourceLabel = "From Assignment"
+            )
+            val enrichedFiles = enrichCanvasFilesMetadata(api, parsed.fileRefs, defaultCourseId = item.courseId, sourceLabel = "From Assignment")
+            AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = parsed.plainText.ifBlank { item.descriptionPlain },
+                links = parsed.links,
+                files = enrichedFiles
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Fetching assignment rich content failed for ${item.id}: ${e.message}")
+            AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = fallbackParsed.plainText,
+                links = fallbackParsed.links,
+                files = fallbackParsed.fileRefs,
+                fetchError = e.localizedMessage ?: "Could not load assignment files from Canvas."
+            )
+        }
+    }
+
+    private suspend fun enrichCanvasFilesMetadata(
+        api: CanvasApiService,
+        refs: List<CanvasFileItem>,
+        defaultCourseId: String,
+        sourceLabel: String
+    ): List<CanvasFileItem> = coroutineScope {
+        refs.map { ref ->
+            async {
+                val fid = ref.fileId.toLongOrNull() ?: return@async ref.copy(fetchable = false, sourceLabel = sourceLabel)
+                val cid = ref.courseId.ifBlank { defaultCourseId }.toLongOrNull()
+                try {
+                    val dto: CanvasFileDto = withTimeout(8_000L) {
+                        if (cid != null) api.getCourseFileMetadata(cid, fid) else api.getFileMetadata(fid)
+                    }
+                    val locked = dto.lockedForUser == true
+                    ref.copy(
+                        courseId = cid?.toString() ?: ref.courseId,
+                        displayName = (dto.displayName ?: dto.filename ?: ref.displayName).trim(),
+                        filename = (dto.filename ?: dto.displayName ?: ref.filename.ifBlank { "file-$fid" }).trim(),
+                        contentType = (dto.contentType ?: dto.contentTypeAlt ?: dto.mimeClass ?: ref.contentType).trim(),
+                        sizeBytes = dto.size ?: ref.sizeBytes,
+                        lockedForUser = locked,
+                        fetchable = !locked,
+                        fetchError = if (locked) "This file is locked in Canvas." else "",
+                        sourceLabel = sourceLabel
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ref.copy(
+                        fetchable = false,
+                        fetchError = e.localizedMessage ?: "Could not load file details from Canvas.",
+                        sourceLabel = sourceLabel
+                    )
+                }
+            }
+        }.awaitAll()
+    }
+
+    /**
+     * Streams a Canvas file using read-only GET + strict Instructure CDN redirect allowlisting.
+     * Strips Authorization & Cookie headers before following signed CDN redirects.
+     */
+    suspend fun downloadCanvasFile(
+        fileItem: CanvasFileItem,
+        onProgress: (percent: Int?) -> Unit = {}
+    ): Result<DownloadedCanvasFile> = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        val secret = credentialsStore.readSecret()?.trim().orEmpty()
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank() || secret.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("Connect Canvas on this device to download files, or open in Canvas instead."))
+        }
+        val fid = fileItem.fileId.trim()
+        if (fid.toLongOrNull() == null) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid Canvas file ID."))
+        }
+        val baseUrl = UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(meta.baseUrl)
+            .getOrElse { return@withContext Result.failure(it) }
+        val canvasHost = UrlSecurityValidator.extractHostDisplay(baseUrl)
+        val cid = fileItem.courseId.trim().takeIf { it.toLongOrNull() != null }
+        val query = if (fileItem.verifier.isNotBlank()) {
+            "?verifier=${android.net.Uri.encode(fileItem.verifier)}&download_frd=1"
+        } else {
+            "?download_frd=1"
+        }
+        val downloadUrl = if (cid != null) {
+            "${baseUrl}courses/$cid/files/$fid/download$query"
+        } else {
+            "${baseUrl}files/$fid/download$query"
+        }
+
+        val okHttp = sharedOkHttpClient.newBuilder()
+            .dns(UrlSecurityValidator.safePublicDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        val initialRequest = Request.Builder()
+            .url(downloadUrl)
+            .get()
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Authorization", "Bearer $secret")
+            .header("Accept", "*/*")
+            .build()
+
+        try {
+            onProgress(0)
+            val response = UrlSecurityValidator.executeCanvasFileDownloadWithSafeRedirects(
+                client = okHttp,
+                initialRequest = initialRequest,
+                canvasHost = canvasHost,
+                accessToken = secret,
+                maxRedirects = 5
+            )
+            response.use { res ->
+                if (!res.isSuccessful) {
+                    return@withContext Result.failure(
+                        IOException("Could not download file from Canvas (HTTP ${res.code}). Open in Canvas instead.")
+                    )
+                }
+                val body = res.body ?: return@withContext Result.failure(IOException("Empty file response from Canvas."))
+                val contentLength = res.header("Content-Length")?.toLongOrNull()
+                    ?: fileItem.sizeBytes
+                    ?: -1L
+                if (contentLength > MAX_CANVAS_FILE_DOWNLOAD_BYTES) {
+                    return@withContext Result.failure(IOException("This file is too large to download inside DueToday. Open in Canvas instead."))
+                }
+                val contentType = res.header("Content-Type")?.substringBefore(';')?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                    ?: fileItem.contentType.ifBlank { "application/octet-stream" }
+
+                val safeFilename = sanitizeDownloadFilename(
+                    fileItem.filename.ifBlank { fileItem.displayName }.ifBlank { "canvas-file-$fid" }
+                )
+                val cacheDir = File(appContext.cacheDir, "canvas_files").apply { mkdirs() }
+                val targetFile = File(cacheDir, "${fid}_$safeFilename")
+                val tmpFile = File(cacheDir, "${fid}_$safeFilename.tmp")
+
+                body.byteStream().use { input ->
+                    tmpFile.outputStream().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var totalRead = 0L
+                        var lastReportedPct = -1
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n <= 0) break
+                            totalRead += n
+                            if (totalRead > MAX_CANVAS_FILE_DOWNLOAD_BYTES) {
+                                tmpFile.delete()
+                                return@withContext Result.failure(IOException("File exceeded maximum download size. Open in Canvas instead."))
+                            }
+                            output.write(buffer, 0, n)
+                            if (contentLength > 0L) {
+                                val pct = ((totalRead * 100L) / contentLength).toInt().coerceIn(0, 99)
+                                if (pct != lastReportedPct) {
+                                    lastReportedPct = pct
+                                    onProgress(pct)
+                                }
+                            } else if (lastReportedPct == -1) {
+                                lastReportedPct = 0
+                                onProgress(null)
+                            }
+                        }
+                    }
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                onProgress(100)
+                Result.success(
+                    DownloadedCanvasFile(
+                        localFile = targetFile,
+                        contentType = contentType,
+                        displayName = fileItem.displayName.ifBlank { safeFilename },
+                        filename = safeFilename
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Canvas file download failed for $fid: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Lists published Canvas Pages for a course. Returns disabled=true with empty error when Canvas
+     * returns HTTP 404 (meaning the course doesn't have the Pages tab enabled).
+     */
+    suspend fun fetchCoursePages(courseId: String): CoursePagesResult = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        val secret = credentialsStore.readSecret()?.trim().orEmpty()
+        val cid = courseId.trim().toLongOrNull()
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank() || secret.isEmpty() || cid == null) {
+            return@withContext CoursePagesResult(
+                error = "Connect Canvas on this device to browse course Pages, or open this course in Canvas."
+            )
+        }
+        val schoolHost = UrlSecurityValidator.extractHostDisplay(meta.baseUrl)
+        try {
+            val api = createCanvasApiService(meta.baseUrl, secret)
+            val list: List<CanvasPageDto> = withTimeout(12_000L) { api.getCoursePages(cid) }
+            val pages = list
+                .filter { it.published != false && (!it.url.isNullOrBlank() || it.pageId != null) }
+                .map { dto ->
+                    val slug = (dto.url ?: dto.pageId?.toString()).orEmpty().trim()
+                    CoursePageSummary(
+                        slug = slug,
+                        title = (dto.title ?: slug).ifBlank { "Untitled Page" }.take(240),
+                        updatedAtMillis = CanvasDateParser.parseIsoToEpochMillis(dto.updatedAt ?: dto.createdAt),
+                        frontPage = dto.frontPage == true,
+                        htmlUrl = dto.htmlUrl?.takeIf { it.isNotBlank() }
+                            ?: "https://$schoolHost/courses/$cid/pages/${android.net.Uri.encode(slug)}"
+                    )
+                }
+            CoursePagesResult(pages = pages, disabled = false, error = "")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            if (e.code() == 404) {
+                CoursePagesResult(pages = emptyList(), disabled = true, error = "")
+            } else {
+                CoursePagesResult(
+                    pages = emptyList(),
+                    disabled = false,
+                    error = "Could not load course Pages from Canvas (HTTP ${e.code()}). Open in Canvas instead."
+                )
+            }
+        } catch (e: Exception) {
+            CoursePagesResult(
+                pages = emptyList(),
+                disabled = false,
+                error = e.localizedMessage ?: "Course Pages are unavailable right now. Open in Canvas instead."
+            )
+        }
+    }
+
+    /**
+     * Fetches a single Canvas course Page, sanitizes its content, extracts its link cards,
+     * and enriches any Canvas file references inside the page.
+     */
+    suspend fun fetchCoursePageDetail(courseId: String, pageSlug: String): CoursePageDetail = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        val secret = credentialsStore.readSecret()?.trim().orEmpty()
+        val cid = courseId.trim().toLongOrNull()
+        val cleanSlug = pageSlug.trim()
+        val schoolHost = UrlSecurityValidator.extractHostDisplay(meta.baseUrl)
+        val fallbackUrl = if (schoolHost.isNotBlank() && cid != null && cleanSlug.isNotBlank()) {
+            "https://$schoolHost/courses/$cid/pages/${android.net.Uri.encode(cleanSlug)}"
+        } else ""
+
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank() || secret.isEmpty() || cid == null || cleanSlug.isEmpty()) {
+            return@withContext CoursePageDetail(
+                slug = cleanSlug,
+                title = cleanSlug.ifBlank { "Course Page" },
+                htmlUrl = fallbackUrl,
+                error = "Connect Canvas on this device to view this page, or open it in Canvas."
+            )
+        }
+        try {
+            val api = createCanvasApiService(meta.baseUrl, secret)
+            val dto = withTimeout(12_000L) { api.getCoursePageDetail(cid, cleanSlug) }
+            val title = (dto.title ?: cleanSlug).ifBlank { "Course Page" }.take(240)
+            val sourceLabel = "From Page: $title"
+            val parsed = CanvasAssignmentContentParser.parse(
+                descriptionHtml = dto.body,
+                schoolHost = schoolHost,
+                defaultCourseId = cid.toString(),
+                defaultSourceLabel = sourceLabel
+            )
+            val enrichedFiles = enrichCanvasFilesMetadata(api, parsed.fileRefs, defaultCourseId = cid.toString(), sourceLabel = sourceLabel)
+            CoursePageDetail(
+                slug = cleanSlug,
+                title = title,
+                updatedAtMillis = CanvasDateParser.parseIsoToEpochMillis(dto.updatedAt ?: dto.createdAt),
+                bodyPlain = parsed.plainText,
+                links = parsed.links,
+                files = enrichedFiles,
+                htmlUrl = dto.htmlUrl?.takeIf { it.isNotBlank() } ?: fallbackUrl,
+                error = ""
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoursePageDetail(
+                slug = cleanSlug,
+                title = cleanSlug.ifBlank { "Course Page" },
+                htmlUrl = fallbackUrl,
+                error = e.localizedMessage ?: "Could not load this Canvas page. Open it in Canvas instead."
+            )
+        }
+    }
+
+    /**
+     * Lists files from the Canvas course Files tab. Returns disabled=true with empty error when
+     * Canvas returns HTTP 404 (meaning the course doesn't have Files enabled for students).
+     */
+    suspend fun fetchCourseFiles(courseId: String): CourseFilesResult = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        val secret = credentialsStore.readSecret()?.trim().orEmpty()
+        val cid = courseId.trim().toLongOrNull()
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank() || secret.isEmpty() || cid == null) {
+            return@withContext CourseFilesResult(
+                error = "Connect Canvas on this device to browse course Files, or open this course in Canvas."
+            )
+        }
+        try {
+            val api = createCanvasApiService(meta.baseUrl, secret)
+            val list: List<CanvasFileDto> = withTimeout(12_000L) { api.getCourseFiles(cid) }
+            val files = list
+                .filter { it.hiddenForUser != true }
+                .map { f ->
+                    val locked = f.lockedForUser == true
+                    CanvasFileItem(
+                        fileId = f.id.toString(),
+                        courseId = cid.toString(),
+                        displayName = (f.displayName ?: f.filename ?: "File ${f.id}").trim(),
+                        filename = (f.filename ?: f.displayName ?: "file-${f.id}").trim(),
+                        contentType = (f.contentType ?: f.contentTypeAlt ?: f.mimeClass ?: "").trim(),
+                        sizeBytes = f.size,
+                        updatedAtMillis = CanvasDateParser.parseIsoToEpochMillis(f.updatedAt ?: f.modifiedAt ?: f.createdAt),
+                        lockedForUser = locked,
+                        fetchable = !locked,
+                        fetchError = if (locked) "This file is locked in Canvas." else "",
+                        sourceLabel = "Course Files"
+                    )
+                }
+            CourseFilesResult(files = files, disabled = false, error = "")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            if (e.code() == 404) {
+                CourseFilesResult(files = emptyList(), disabled = true, error = "")
+            } else {
+                CourseFilesResult(
+                    files = emptyList(),
+                    disabled = false,
+                    error = "Could not load course Files from Canvas (HTTP ${e.code()}). Open in Canvas instead."
+                )
+            }
+        } catch (e: Exception) {
+            CourseFilesResult(
+                files = emptyList(),
+                disabled = false,
+                error = e.localizedMessage ?: "Course Files are unavailable right now. Open in Canvas instead."
+            )
+        }
+    }
+
+    private fun sanitizeDownloadFilename(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").replace(Regex("\\s+"), "_")
+        return cleaned.take(120).ifBlank { "canvas_file" }
     }
 
     /**
@@ -1432,6 +1926,17 @@ class CanvasRepository(
         }
     }
 
+    suspend fun restorePersonalNote(note: PersonalNoteEntity) = withContext(Dispatchers.IO) {
+        personalNoteDao.upsertNote(note)
+        rescheduleRemindersInternal()
+
+        val syncRepo = cloudSync
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+        if (syncRepo != null && uid != null) {
+            updateSyncStatusFromResult(syncRepo.upsertPersonalNote(uid, note))
+        }
+    }
+
     suspend fun sendTestTodayClassesReminder(): Boolean = withContext(Dispatchers.IO) {
         val todayIso = com.example.ui.util.DueDateFormatter.currentIsoDayOfWeek()
         val todaySessions = classScheduleDao.getSessionsForDayOnce(todayIso)
@@ -1456,7 +1961,8 @@ class CanvasRepository(
     private suspend fun fetchAndCacheCanvasApi(
         baseUrl: String,
         accessToken: String,
-        persistCredentials: Boolean
+        persistCredentials: Boolean,
+        sessionOnly: Boolean = false
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         try {
             ensureLocalAccountIsolation()
@@ -1998,7 +2504,8 @@ class CanvasRepository(
                     schoolHost = schoolHost,
                     accessToken = accessToken,
                     studentName = studentName,
-                    syncTimeMillis = now
+                    syncTimeMillis = now,
+                    sessionOnly = sessionOnly
                 )
             } else {
                 credentialsStore.updateLastSync(now, studentName)

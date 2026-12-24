@@ -65,7 +65,9 @@ import com.example.ui.DueAttentionFilter
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
+import com.example.ui.components.HelpfulEmptyStateCard
 import com.example.ui.components.LiquidGlassSegmentedSlider
+import com.example.ui.components.SkeletonTaskCard
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
@@ -76,6 +78,7 @@ import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.staggerListFadeIn
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
+import com.example.ui.util.DueDateFormatter
 
 @Composable
 fun ScheduleScreen(
@@ -90,6 +93,7 @@ fun ScheduleScreen(
     onToggleComplete: (AcademicItemEntity) -> Unit,
     onOpenConnect: () -> Unit,
     onSyncNow: () -> Unit,
+    onOpenSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -102,7 +106,7 @@ fun ScheduleScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // iOS-aligned Header: Eyebrow + When Stuff Is Due + compact Sync / Link Canvas pill
+        // iOS-aligned Header: Eyebrow + When Stuff Is Due + Updated X min ago + Search + Sync
         item(key = "schedule_header", contentType = "header") {
             Row(
                 modifier = Modifier
@@ -111,16 +115,42 @@ fun ScheduleScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.schedule_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.schedule_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (uiState.account.isConnected) {
+                        Text(
+                            text = DueDateFormatter.formatUpdatedAgoLabel(
+                                uiState.account.lastSyncEpochMillis,
+                                nowMillis
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+
+                IconButton(
+                    onClick = onOpenSearch,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("schedule_global_search_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.workspace_search_open_cd),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
 
                 if (uiState.account.isConnected) {
                     FilledTonalButton(
@@ -599,40 +629,45 @@ fun ScheduleScreen(
         }
 
         // Grouped Deadline Buckets
-        if (uiState.filteredDueGroups.isEmpty()) {
+        if (uiState.isSyncing && uiState.allItems.isEmpty()) {
+            items(count = 4, key = { idx -> "schedule_skeleton_$idx" }, contentType = { "skeleton" }) {
+                SkeletonTaskCard()
+            }
+        } else if (uiState.filteredDueGroups.isEmpty()) {
             item(key = "schedule_empty", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tabStaggeredEntrance(5)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.EventNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.schedule_empty_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.schedule_empty_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                val hasActiveFilters = uiState.searchQuery.isNotBlank() ||
+                    uiState.selectedCourseId != null ||
+                    uiState.dueAttentionFilter != DueAttentionFilter.ALL ||
+                    uiState.statusFilter != ScheduleStatusFilter.ALL
+                HelpfulEmptyStateCard(
+                    icon = Icons.Outlined.EventNote,
+                    title = stringResource(R.string.schedule_empty_title),
+                    body = stringResource(R.string.schedule_empty_body),
+                    primaryActionLabel = when {
+                        hasActiveFilters -> stringResource(R.string.schedule_empty_clear_filters)
+                        uiState.account.isConnected -> stringResource(R.string.today_sync_now)
+                        else -> stringResource(R.string.today_link_canvas_cta)
+                    },
+                    primaryActionIcon = when {
+                        hasActiveFilters -> Icons.Outlined.Close
+                        uiState.account.isConnected -> Icons.Outlined.Refresh
+                        else -> Icons.Outlined.Link
+                    },
+                    onPrimaryAction = {
+                        when {
+                            hasActiveFilters -> {
+                                onSearchChange("")
+                                onSelectCourse(null)
+                                onSelectAttention(DueAttentionFilter.ALL)
+                                onSelectStatus(ScheduleStatusFilter.ALL)
+                            }
+                            uiState.account.isConnected -> onSyncNow()
+                            else -> onOpenConnect()
+                        }
+                    },
+                    primaryActionTestTag = "schedule_empty_action_button",
+                    modifier = Modifier.tabStaggeredEntrance(5)
+                )
             }
         } else {
             var staggerSlot = 5

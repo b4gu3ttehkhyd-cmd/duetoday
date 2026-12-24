@@ -235,6 +235,23 @@ sealed interface WorkspaceSyncStatus {
     data class Error(val message: String) : WorkspaceSyncStatus
 }
 
+@Immutable
+data class CanvasFilePreviewState(
+    val downloadedFile: com.example.data.repository.DownloadedCanvasFile,
+    val previewKind: com.example.data.remote.CanvasPreviewKind
+)
+
+@Immutable
+data class AssignmentDetailExtrasUiState(
+    val itemId: String = "",
+    val isLoadingContent: Boolean = false,
+    val richContent: com.example.data.repository.AssignmentRichContent? = null,
+    val fileTransfers: Map<String, com.example.ui.components.CanvasFileTransferState> = emptyMap(),
+    val activePreview: CanvasFilePreviewState? = null,
+    val coursePanel: com.example.ui.components.CourseResourcePanelUiState =
+        com.example.ui.components.CourseResourcePanelUiState()
+)
+
 private sealed interface PendingUndoAction {
     data class RestoreAcademicItem(
         val itemId: String,
@@ -246,6 +263,10 @@ private sealed interface PendingUndoAction {
     data class RestorePersonalNote(
         val noteId: Long,
         val completed: Boolean
+    ) : PendingUndoAction
+
+    data class RestoreDeletedNote(
+        val note: PersonalNoteEntity
     ) : PendingUndoAction
 }
 
@@ -381,6 +402,13 @@ class MainViewModel(
         AppUpdateUiState(installedSummary = appUpdateChecker.installedVersionSummary())
     )
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    private val _assignmentExtrasState = MutableStateFlow(AssignmentDetailExtrasUiState())
+    val assignmentExtrasState: StateFlow<AssignmentDetailExtrasUiState> = _assignmentExtrasState.asStateFlow()
+    private var assignmentRichContentJob: Job? = null
+    private var coursePagesJob: Job? = null
+    private var coursePageDetailJob: Job? = null
+    private var courseFilesJob: Job? = null
 
     @Volatile
     private var lastPublishedPresenceOnline: Boolean? = null
@@ -1078,13 +1106,13 @@ class MainViewModel(
         }
     }
 
-    fun connectWithToken(rawDomain: String, rawToken: String) {
+    fun connectWithToken(rawDomain: String, rawToken: String, sessionOnly: Boolean = false) {
         if (controls.value.isSyncing) return
         viewModelScope.launch {
             controls.update { it.copy(isSyncing = true, connectError = null) }
             try {
                 val result = withTimeout(45_000L) {
-                    repository.connectWithAccessToken(rawDomain, rawToken)
+                    repository.connectWithAccessToken(rawDomain, rawToken, sessionOnly = sessionOnly)
                 }
                 result.fold(
                     onSuccess = { summary ->
@@ -1217,11 +1245,290 @@ class MainViewModel(
     fun openItemDetail(item: AcademicItemEntity) {
         controls.update { it.copy(selectedItemIdForDetail = item.id) }
         refreshItemSubmissionInternal(item)
+        prefetchAssignmentRichContent(item)
     }
 
     fun refreshSelectedItemSubmission() {
         val current = uiState.value.selectedDetailItem ?: return
         refreshItemSubmissionInternal(current)
+        prefetchAssignmentRichContent(current)
+    }
+
+    private fun prefetchAssignmentRichContent(item: AcademicItemEntity) {
+        assignmentRichContentJob?.cancel()
+        coursePagesJob?.cancel()
+        coursePageDetailJob?.cancel()
+        courseFilesJob?.cancel()
+        val initialParsed = com.example.data.remote.CanvasAssignmentContentParser.parse(
+            descriptionHtml = null,
+            descriptionPlain = item.descriptionPlain,
+            schoolHost = repository.accountMetadata.value.schoolHost,
+            defaultCourseId = item.courseId
+        )
+        _assignmentExtrasState.value = AssignmentDetailExtrasUiState(
+            itemId = item.id,
+            isLoadingContent = repository.accountMetadata.value.mode == com.example.data.security.ConnectionMode.CANVAS_API,
+            richContent = com.example.data.repository.AssignmentRichContent(
+                itemId = item.id,
+                descriptionPlain = initialParsed.plainText,
+                links = initialParsed.links,
+                files = initialParsed.fileRefs
+            ),
+            coursePanel = com.example.ui.components.CourseResourcePanelUiState(courseId = item.courseId)
+        )
+        assignmentRichContentJob = viewModelScope.launch {
+            try {
+                val content = repository.fetchAssignmentRichContent(item)
+                _assignmentExtrasState.update { current ->
+                    if (current.itemId != item.id) current
+                    else current.copy(isLoadingContent = false, richContent = content)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _assignmentExtrasState.update { current ->
+                    if (current.itemId != item.id) current else current.copy(isLoadingContent = false)
+                }
+            }
+        }
+    }
+
+    fun downloadCanvasFile(
+        fileItem: com.example.data.remote.CanvasFileItem,
+        onReadyToOpen: (com.example.data.repository.DownloadedCanvasFile) -> Unit
+    ) {
+        val fid = fileItem.fileId
+        if (_assignmentExtrasState.value.fileTransfers[fid]?.isDownloading == true) return
+        viewModelScope.launch {
+            _assignmentExtrasState.update { current ->
+                current.copy(
+                    fileTransfers = current.fileTransfers + (
+                        fid to com.example.ui.components.CanvasFileTransferState(
+                            isDownloading = true,
+                            progressPercent = 0
+                        )
+                        )
+                )
+            }
+            val result = repository.downloadCanvasFile(fileItem) { pct ->
+                _assignmentExtrasState.update { current ->
+                    val prev = current.fileTransfers[fid] ?: com.example.ui.components.CanvasFileTransferState()
+                    current.copy(
+                        fileTransfers = current.fileTransfers + (
+                            fid to prev.copy(isDownloading = true, progressPercent = pct)
+                            )
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { downloaded ->
+                    _assignmentExtrasState.update { current ->
+                        current.copy(
+                            fileTransfers = current.fileTransfers - fid
+                        )
+                    }
+                    onReadyToOpen(downloaded)
+                },
+                onFailure = { err ->
+                    _assignmentExtrasState.update { current ->
+                        current.copy(
+                            fileTransfers = current.fileTransfers + (
+                                fid to com.example.ui.components.CanvasFileTransferState(
+                                    isDownloading = false,
+                                    error = err.localizedMessage ?: "Could not download file from Canvas. Open in Canvas instead."
+                                )
+                                )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun previewCanvasFile(
+        fileItem: com.example.data.remote.CanvasFileItem,
+        previewKind: com.example.data.remote.CanvasPreviewKind
+    ) {
+        val fid = fileItem.fileId
+        if (_assignmentExtrasState.value.fileTransfers[fid]?.isPreviewLoading == true) return
+        viewModelScope.launch {
+            _assignmentExtrasState.update { current ->
+                val prev = current.fileTransfers[fid] ?: com.example.ui.components.CanvasFileTransferState()
+                current.copy(
+                    fileTransfers = current.fileTransfers + (fid to prev.copy(isPreviewLoading = true, error = ""))
+                )
+            }
+            val result = repository.downloadCanvasFile(fileItem)
+            result.fold(
+                onSuccess = { downloaded ->
+                    _assignmentExtrasState.update { current ->
+                        current.copy(
+                            fileTransfers = current.fileTransfers - fid,
+                            activePreview = CanvasFilePreviewState(
+                                downloadedFile = downloaded,
+                                previewKind = previewKind
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _assignmentExtrasState.update { current ->
+                        current.copy(
+                            fileTransfers = current.fileTransfers + (
+                                fid to com.example.ui.components.CanvasFileTransferState(
+                                    isPreviewLoading = false,
+                                    error = err.localizedMessage ?: "Could not preview this file. Open in Canvas instead."
+                                )
+                                )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun closeCanvasFilePreview() {
+        _assignmentExtrasState.update { it.copy(activePreview = null) }
+    }
+
+    fun openCourseResourcePanel(courseId: String, mode: com.example.ui.components.CourseResourceMode) {
+        val cleanCid = courseId.trim()
+        _assignmentExtrasState.update { current ->
+            val sameCourse = current.coursePanel.courseId == cleanCid
+            val basePanel = if (sameCourse) current.coursePanel else com.example.ui.components.CourseResourcePanelUiState(courseId = cleanCid)
+            current.copy(
+                coursePanel = basePanel.copy(
+                    isOpen = true,
+                    mode = mode,
+                    courseId = cleanCid
+                )
+            )
+        }
+        loadCourseResourcesIfNeeded(cleanCid, mode)
+    }
+
+    fun closeCourseResourcePanel() {
+        _assignmentExtrasState.update { current ->
+            current.copy(coursePanel = current.coursePanel.copy(isOpen = false))
+        }
+    }
+
+    fun switchCourseResourceMode(mode: com.example.ui.components.CourseResourceMode) {
+        val cid = _assignmentExtrasState.value.coursePanel.courseId
+        _assignmentExtrasState.update { current ->
+            current.copy(coursePanel = current.coursePanel.copy(mode = mode))
+        }
+        if (cid.isNotBlank()) {
+            loadCourseResourcesIfNeeded(cid, mode)
+        }
+    }
+
+    fun updateCoursePagesQuery(query: String) {
+        _assignmentExtrasState.update { current ->
+            current.copy(coursePanel = current.coursePanel.copy(pagesQuery = query))
+        }
+    }
+
+    fun updateCourseFilesQuery(query: String) {
+        _assignmentExtrasState.update { current ->
+            current.copy(coursePanel = current.coursePanel.copy(filesQuery = query))
+        }
+    }
+
+    fun openCoursePage(page: com.example.data.repository.CoursePageSummary) {
+        val cid = _assignmentExtrasState.value.coursePanel.courseId
+        if (cid.isBlank() || page.slug.isBlank()) return
+        coursePageDetailJob?.cancel()
+        _assignmentExtrasState.update { current ->
+            current.copy(
+                coursePanel = current.coursePanel.copy(
+                    activePageSlug = page.slug,
+                    activePageTitle = page.title,
+                    activePageLoading = true,
+                    activePageError = "",
+                    activePageDetail = null
+                )
+            )
+        }
+        coursePageDetailJob = viewModelScope.launch {
+            val detail = repository.fetchCoursePageDetail(cid, page.slug)
+            _assignmentExtrasState.update { current ->
+                if (current.coursePanel.activePageSlug != page.slug) current
+                else current.copy(
+                    coursePanel = current.coursePanel.copy(
+                        activePageLoading = false,
+                        activePageError = detail.error,
+                        activePageDetail = if (detail.error.isBlank()) detail else null
+                    )
+                )
+            }
+        }
+    }
+
+    fun backToCoursePagesList() {
+        coursePageDetailJob?.cancel()
+        _assignmentExtrasState.update { current ->
+            current.copy(
+                coursePanel = current.coursePanel.copy(
+                    activePageSlug = null,
+                    activePageTitle = "",
+                    activePageLoading = false,
+                    activePageError = "",
+                    activePageDetail = null
+                )
+            )
+        }
+    }
+
+    private fun loadCourseResourcesIfNeeded(courseId: String, mode: com.example.ui.components.CourseResourceMode) {
+        val panel = _assignmentExtrasState.value.coursePanel
+        when (mode) {
+            com.example.ui.components.CourseResourceMode.PAGES -> {
+                if (panel.pagesLoaded || panel.pagesLoading) return
+                coursePagesJob?.cancel()
+                _assignmentExtrasState.update { cur ->
+                    cur.copy(coursePanel = cur.coursePanel.copy(pagesLoading = true, pagesError = "", pagesDisabled = false))
+                }
+                coursePagesJob = viewModelScope.launch {
+                    val res = repository.fetchCoursePages(courseId)
+                    _assignmentExtrasState.update { cur ->
+                        if (cur.coursePanel.courseId != courseId) cur
+                        else cur.copy(
+                            coursePanel = cur.coursePanel.copy(
+                                pagesLoading = false,
+                                pagesLoaded = true,
+                                pagesDisabled = res.disabled,
+                                pagesError = res.error,
+                                pages = res.pages
+                            )
+                        )
+                    }
+                }
+            }
+
+            com.example.ui.components.CourseResourceMode.FILES -> {
+                if (panel.filesLoaded || panel.filesLoading) return
+                courseFilesJob?.cancel()
+                _assignmentExtrasState.update { cur ->
+                    cur.copy(coursePanel = cur.coursePanel.copy(filesLoading = true, filesError = "", filesDisabled = false))
+                }
+                courseFilesJob = viewModelScope.launch {
+                    val res = repository.fetchCourseFiles(courseId)
+                    _assignmentExtrasState.update { cur ->
+                        if (cur.coursePanel.courseId != courseId) cur
+                        else cur.copy(
+                            coursePanel = cur.coursePanel.copy(
+                                filesLoading = false,
+                                filesLoaded = true,
+                                filesDisabled = res.disabled,
+                                filesError = res.error,
+                                files = res.files
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun refreshItemSubmissionInternal(item: AcademicItemEntity) {
@@ -1249,6 +1556,11 @@ class MainViewModel(
 
     fun closeItemDetail() {
         submissionDetailRefreshJob?.cancel()
+        assignmentRichContentJob?.cancel()
+        coursePagesJob?.cancel()
+        coursePageDetailJob?.cancel()
+        courseFilesJob?.cancel()
+        _assignmentExtrasState.value = AssignmentDetailExtrasUiState()
         controls.update { it.copy(selectedItemIdForDetail = null, isLoadingSubmissionDetail = false) }
     }
 
@@ -1882,9 +2194,9 @@ class MainViewModel(
                         showAddEditNoteSheet = false,
                         editingNote = null,
                         snackbarMessage = "Deleted note",
-                        snackbarActionLabel = null,
+                        snackbarActionLabel = "Undo",
                         snackbarEventId = it.snackbarEventId + 1L,
-                        pendingUndoAction = null
+                        pendingUndoAction = PendingUndoAction.RestoreDeletedNote(note)
                     )
                 }
                 scheduleWorkspaceAutoSync()
@@ -1917,6 +2229,9 @@ class MainViewModel(
                 is PendingUndoAction.RestorePersonalNote -> {
                     repository.setNoteCompleted(action.noteId, action.completed)
                 }
+                is PendingUndoAction.RestoreDeletedNote -> {
+                    repository.restorePersonalNote(action.note)
+                }
             }
             controls.update {
                 it.copy(
@@ -1927,6 +2242,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 

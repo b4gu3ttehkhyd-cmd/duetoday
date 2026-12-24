@@ -89,8 +89,11 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.example.auth.completeOneTimeEmailLinkSignIn
 import com.example.auth.createAccountWithEmail
+import com.example.auth.getPendingSignInLinkEmail
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.sendOneTimeSignInLinkEmail
 import com.example.auth.sendPasswordSetupEmail
 import com.example.auth.signInWithEmailCredential
 import com.example.ui.components.swarmTarget
@@ -111,6 +114,8 @@ import kotlinx.coroutines.delay
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     skipAutoSignIn: Boolean = false,
+    pendingEmailLink: String? = null,
+    onConsumeEmailLink: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -129,10 +134,42 @@ fun AuthScreen(
 
     var showEmailForm by remember { mutableStateOf(false) }
     var isCreateMode by remember { mutableStateOf(false) }
-    var emailText by remember { mutableStateOf("") }
+    var emailText by remember { mutableStateOf(getPendingSignInLinkEmail(context).orEmpty()) }
     var passwordText by remember { mutableStateOf("") }
     var displayNameText by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingEmailLink) {
+        val link = pendingEmailLink?.trim().orEmpty()
+        if (link.isEmpty()) return@LaunchedEffect
+        val savedEmail = getPendingSignInLinkEmail(context)
+        if (!savedEmail.isNullOrBlank()) {
+            isEmailBusy = true
+            errorMessage = null
+            activeSignInJob = completeOneTimeEmailLinkSignIn(
+                context = context,
+                email = savedEmail,
+                emailLink = link,
+                scope = scope,
+                onAuthSuccess = {
+                    activeSignInJob = null
+                    isEmailBusy = false
+                    onConsumeEmailLink()
+                    onAuthSuccess()
+                },
+                onAuthError = { msg ->
+                    activeSignInJob = null
+                    isEmailBusy = false
+                    showEmailForm = true
+                    errorMessage = msg
+                    onConsumeEmailLink()
+                }
+            )
+        } else {
+            showEmailForm = true
+            infoMessage = "Enter the email address where you received your one-time sign-in link."
+        }
+    }
 
     // Cancel any in-flight sign-in / auto-sign-in jobs if AuthScreen leaves composition.
     DisposableEffect(Unit) {
@@ -381,40 +418,16 @@ fun AuthScreen(
                     }
                 }
 
-                // Primary Google Sign-In CTA
-                val signInInteraction = remember { MutableInteractionSource() }
+                // Primary Email or One-Time Link CTA (most students sign in with email first)
+                val emailCtaInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
-                        autoSignInJob?.cancel()
-                        autoSignInJob = null
-                        activeSignInJob?.cancel()
-                        activeSignInJob = null
-                        isCheckingAutoSignIn = false
+                        showEmailForm = !showEmailForm
                         errorMessage = null
                         infoMessage = null
-                        isSigningIn = true
-                        activeSignInJob = onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                activeSignInJob = null
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                activeSignInJob = null
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                activeSignInJob = null
-                                isSigningIn = false
-                            }
-                        )
                     },
                     enabled = !isSigningIn && !isEmailBusy,
-                    interactionSource = signInInteraction,
+                    interactionSource = emailCtaInteraction,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -423,135 +436,24 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .swarmTarget(id = "auth_google_cta", cornerDp = 16f)
+                        .swarmTarget(id = "auth_email_primary_cta", cornerDp = 16f)
                         .staggeredEntrance(index = 3)
-                        .pressScale(signInInteraction)
-                        .testTag("auth_google_sign_in_button")
-                ) {
-                    AnimatedContent(
-                        targetState = when {
-                            isSigningIn -> 1
-                            isCheckingAutoSignIn -> 2
-                            else -> 0
-                        },
-                        transitionSpec = { tickerContentTransform() },
-                        label = "auth_cta_content"
-                    ) { state ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (state != 0) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = if (state == 1) {
-                                        stringResource(R.string.auth_signing_in)
-                                    } else {
-                                        stringResource(R.string.auth_checking_session)
-                                    },
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "G",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = stringResource(R.string.auth_sign_in_google_cta),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Escape hatch if Google or Gmail sign-in takes longer than 4 seconds
-                AnimatedVisibility(
-                    visible = showCancelSignIn && (isSigningIn || isEmailBusy),
-                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
-                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
-                ) {
-                    TextButton(
-                        onClick = {
-                            activeSignInJob?.cancel()
-                            activeSignInJob = null
-                            autoSignInJob?.cancel()
-                            autoSignInJob = null
-                            isSigningIn = false
-                            isEmailBusy = false
-                            showCancelSignIn = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_cancel_sign_in_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.auth_cancel_sign_in),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                // Divider for Gmail & Password Sign-In (School Wi-Fi Friendly)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    )
-                    Text(
-                        text = stringResource(R.string.auth_or_divider),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    )
-                }
-
-                // Toggle button for Gmail & Password
-                OutlinedButton(
-                    onClick = {
-                        showEmailForm = !showEmailForm
-                        errorMessage = null
-                        infoMessage = null
-                    },
-                    enabled = !isSigningIn && !isEmailBusy,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
+                        .pressScale(emailCtaInteraction)
                         .testTag("auth_email_toggle_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Email,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.auth_email_toggle_cta),
-                        style = MaterialTheme.typography.titleSmall
+                        text = stringResource(R.string.auth_email_primary_cta),
+                        style = MaterialTheme.typography.titleMedium
                     )
                 }
 
-                // Expandable Gmail & Password Sign-In / Create Account Card
+                // Expandable Email / One-Time Link Sign-In & Create Account Card
                 AnimatedVisibility(
                     visible = showEmailForm,
                     enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
@@ -668,7 +570,7 @@ fun AuthScreen(
                                     .testTag("auth_password_input")
                             )
 
-                            FilledTonalButton(
+                            Button(
                                 onClick = {
                                     autoSignInJob?.cancel()
                                     autoSignInJob = null
@@ -725,7 +627,8 @@ fun AuthScreen(
                                 if (isEmailBusy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(stringResource(R.string.auth_email_working))
@@ -738,6 +641,45 @@ fun AuthScreen(
                                                 R.string.auth_email_submit_sign_in
                                             }
                                         ),
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
+                            }
+
+                            if (!isCreateMode) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        errorMessage = null
+                                        infoMessage = null
+                                        val targetEmail = emailText.trim()
+                                        if (targetEmail.isBlank() || !targetEmail.contains("@")) {
+                                            errorMessage = "Enter your email address above first."
+                                            return@FilledTonalButton
+                                        }
+                                        isEmailBusy = true
+                                        sendOneTimeSignInLinkEmail(
+                                            context = context,
+                                            email = targetEmail,
+                                            scope = scope,
+                                            onSuccess = {
+                                                isEmailBusy = false
+                                                infoMessage = context.getString(R.string.auth_email_link_sent, targetEmail)
+                                            },
+                                            onError = { msg ->
+                                                isEmailBusy = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    },
+                                    enabled = !isEmailBusy && !isSigningIn,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("auth_email_one_time_link_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.auth_email_one_time_link_cta),
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                 }
@@ -775,6 +717,150 @@ fun AuthScreen(
                                 Text(stringResource(R.string.auth_email_reset_cta))
                             }
                         }
+                    }
+                }
+
+                // Divider between Email / One-Time Link and Google Sign-In
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                    Text(
+                        text = stringResource(R.string.auth_or_divider),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                }
+
+                // Secondary Google Sign-In CTA (darker / outlined secondary style)
+                val signInInteraction = remember { MutableInteractionSource() }
+                OutlinedButton(
+                    onClick = {
+                        autoSignInJob?.cancel()
+                        autoSignInJob = null
+                        activeSignInJob?.cancel()
+                        activeSignInJob = null
+                        isCheckingAutoSignIn = false
+                        errorMessage = null
+                        infoMessage = null
+                        isSigningIn = true
+                        activeSignInJob = onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                activeSignInJob = null
+                                isSigningIn = false
+                                onAuthSuccess()
+                            },
+                            onAuthError = { msg ->
+                                activeSignInJob = null
+                                isSigningIn = false
+                                errorMessage = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                activeSignInJob = null
+                                isSigningIn = false
+                            }
+                        )
+                    },
+                    enabled = !isSigningIn && !isEmailBusy,
+                    interactionSource = signInInteraction,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .swarmTarget(id = "auth_google_cta", cornerDp = 16f)
+                        .pressScale(signInInteraction)
+                        .testTag("auth_google_sign_in_button")
+                ) {
+                    AnimatedContent(
+                        targetState = when {
+                            isSigningIn -> 1
+                            isCheckingAutoSignIn -> 2
+                            else -> 0
+                        },
+                        transitionSpec = { tickerContentTransform() },
+                        label = "auth_cta_content"
+                    ) { state ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state != 0) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = if (state == 1) {
+                                        stringResource(R.string.auth_signing_in)
+                                    } else {
+                                        stringResource(R.string.auth_checking_session)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "G",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.auth_sign_in_google_cta),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Escape hatch if Google or Email sign-in takes longer than 4 seconds
+                AnimatedVisibility(
+                    visible = showCancelSignIn && (isSigningIn || isEmailBusy),
+                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                ) {
+                    TextButton(
+                        onClick = {
+                            activeSignInJob?.cancel()
+                            activeSignInJob = null
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
+                            isSigningIn = false
+                            isEmailBusy = false
+                            showCancelSignIn = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_cancel_sign_in_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_cancel_sign_in),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
 
