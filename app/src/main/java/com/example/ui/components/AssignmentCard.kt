@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -187,19 +189,25 @@ fun AssignmentCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBehind {
-                    drawRect(
+                    val barW = 4.dp.toPx()
+                    val insetX = 10.dp.toPx()
+                    val insetY = 12.dp.toPx()
+                    val barH = (size.height - insetY * 2f).coerceAtLeast(24.dp.toPx())
+                    val topY = ((size.height - barH) * 0.5f).coerceAtLeast(0f)
+                    drawRoundRect(
                         color = accentStripeColor,
-                        size = Size(width = 4.dp.toPx(), height = size.height)
+                        topLeft = Offset(insetX, topY),
+                        size = Size(width = barW, height = barH),
+                        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
                     )
                 }
-                .padding(start = 4.dp),
+                .padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Completion checkbox: keeps small 24dp visual circle inside an expanded 48x48dp hit target
             IconButton(
                 onClick = onToggleComplete,
                 modifier = Modifier
-                    .padding(start = 2.dp)
                     .size(48.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("toggle_done_${item.id}")
@@ -300,20 +308,23 @@ fun AssignmentCard(
                 ) {
                     Row(
                         modifier = Modifier.align(Alignment.CenterVertically),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         Icon(
                             imageVector = typeIcon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = timeLineText,
                             style = MonoBadgeStyle,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
                             color = when {
                                 isMissing -> MaterialTheme.colorScheme.error
                                 isUnsubmittedLate -> MaterialTheme.colorScheme.secondary
