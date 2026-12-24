@@ -512,15 +512,15 @@ function createLiquidGlassStageController() {
     };
 
     const hasDetailOverlay = Boolean(appRoot.querySelector('.note-detail-overlay:not(.closing)'));
-    const isPhoneWorkspace =
+    const isPhoneOrTabletWorkspace =
       typeof window !== 'undefined' &&
       window.matchMedia &&
-      window.matchMedia('(max-width: 743px)').matches;
+      window.matchMedia('(max-width: 1024px)').matches;
 
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
-        (isPhoneWorkspace && node.closest('.workspace-shell')) ||
+        (isPhoneOrTabletWorkspace && node.closest('.workspace-shell')) ||
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
         node.closest('.note-detail-overlay.closing') ||

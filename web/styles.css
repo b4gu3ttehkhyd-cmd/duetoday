@@ -16863,13 +16863,13 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
 }
 
 /* ============================================================================
- * ANDROID-ALIGNED FLAT CLEAN WORKSPACE DESIGN LANGUAGE (PHONE WIDTH ONLY)
- * Scoped strictly to <= 743px .workspace-shell and workspace modals.
- * Desktop, iPad (>= 744px), and the landing page remain completely untouched.
+ * ANDROID-ALIGNED FLAT CLEAN WORKSPACE DESIGN LANGUAGE (PHONE & IPAD/TABLET)
+ * Scoped strictly to <= 1024px .workspace-shell and workspace modals.
+ * Desktop (>= 1025px) and the landing page remain completely untouched.
  * Preserves .focus-goal-card (Focusing On) liquid-glass pills/input/Set button
  * and horizontal pill row scroll arrows (.chip-scroll-hint-btn).
  * ============================================================================ */
-@media (max-width: 743px) {
+@media (max-width: 1024px) {
   #app-root .workspace-shell .switch,
   #app-root:has(.workspace-shell) ~ #modal-root .switch {
     background: color-mix(in srgb, var(--ink) 16%, var(--surface-variant));
@@ -17223,6 +17223,36 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
     backdrop-filter: blur(12px) !important;
     -webkit-backdrop-filter: blur(12px) !important;
     box-shadow: none !important;
+  }
+
+  /* Flat clean tablet landscape side rail (860px–1024px iPad only; desktop >= 1025px untouched) */
+  #app-root .workspace-shell .desktop-rail {
+    background: var(--surface) !important;
+    border-right: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+
+  #app-root .workspace-shell .rail-slider-track {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 2px 0 !important;
+  }
+
+  #app-root .workspace-shell .lg-slider-ready.is-vertical > .lg-seg-thumb {
+    background: color-mix(in srgb, var(--ink) 10%, var(--surface-variant)) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: none !important;
+    border-radius: 14px;
+  }
+
+  :root[data-theme="light"] #app-root .workspace-shell .lg-slider-ready.is-vertical > .lg-seg-thumb {
+    background: var(--surface-variant) !important;
+    border-color: rgba(14, 14, 18, 0.08) !important;
   }
 
   /* Flat clean Mobile Bottom Navigation Dock matching Android LiquidGlassBottomNav */
