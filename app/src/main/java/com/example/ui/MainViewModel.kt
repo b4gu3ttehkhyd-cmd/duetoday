@@ -300,6 +300,20 @@ private data class UiControlState(
 )
 
 @Immutable
+data class AssistantConnectorUiState(
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false,
+    val isBusy: Boolean = false,
+    val hasKey: Boolean = false,
+    val keyPrefix: String = "",
+    val createdAtMillis: Long = 0L,
+    val lastUsedAtMillis: Long = 0L,
+    val endpointUrl: String = com.example.data.remote.AssistantConnectorApi.DEFAULT_SUMMARY_ENDPOINT,
+    val justCreatedKey: String = "",
+    val errorMessage: String? = null
+)
+
+@Immutable
 data class MainUiState(
     val signedInEmail: String = "",
     val signedInDisplayName: String = "",
@@ -382,6 +396,9 @@ class MainViewModel(
 
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
     val screenshotImportState: StateFlow<ScreenshotImportUiState> = _screenshotImportState.asStateFlow()
+
+    private val _assistantConnectorState = MutableStateFlow(AssistantConnectorUiState())
+    val assistantConnectorState: StateFlow<AssistantConnectorUiState> = _assistantConnectorState.asStateFlow()
 
     private val _geminiState = MutableStateFlow(
         GeminiStudyUiState(
@@ -1067,6 +1084,7 @@ class MainViewModel(
         ScreenAssistService.stop(appContext)
         ScreenAssistStateHolder.clearForSignOut()
         _focusState.value = FocusTimerUiState()
+        _assistantConnectorState.value = AssistantConnectorUiState()
         repository.prepareForSignOutCleanup()
     }
 
@@ -1075,8 +1093,110 @@ class MainViewModel(
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
         geminiStreamJob?.cancel()
+        _assistantConnectorState.value = AssistantConnectorUiState()
         repository.dispose()
         super.onCleared()
+    }
+
+    fun loadAssistantConnectorStatus(force: Boolean = false) {
+        val current = _assistantConnectorState.value
+        if (!force && (current.isLoading || current.hasLoaded)) return
+        _assistantConnectorState.update { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val res = com.example.data.remote.AssistantConnectorApi.fetchStatus()
+                _assistantConnectorState.update { prev ->
+                    prev.copy(
+                        isLoading = false,
+                        hasLoaded = true,
+                        hasKey = res.hasKey,
+                        keyPrefix = res.keyPrefix,
+                        createdAtMillis = res.createdAtMillis,
+                        lastUsedAtMillis = res.lastUsedAtMillis,
+                        endpointUrl = res.endpointUrl,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _assistantConnectorState.update { prev ->
+                    prev.copy(
+                        isLoading = false,
+                        hasLoaded = true,
+                        errorMessage = e.message ?: "Could not load assistant connector status."
+                    )
+                }
+            }
+        }
+    }
+
+    fun createOrRotateAssistantConnectorKey() {
+        if (_assistantConnectorState.value.isBusy) return
+        _assistantConnectorState.update { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val res = com.example.data.remote.AssistantConnectorApi.createOrRotateKey()
+                _assistantConnectorState.update { prev ->
+                    prev.copy(
+                        isBusy = false,
+                        hasLoaded = true,
+                        hasKey = res.hasKey,
+                        keyPrefix = res.keyPrefix,
+                        createdAtMillis = res.createdAtMillis,
+                        lastUsedAtMillis = 0L,
+                        endpointUrl = res.endpointUrl,
+                        justCreatedKey = res.apiKey,
+                        errorMessage = null
+                    )
+                }
+                showSnackbar("Read-only assistant key created — copy it now")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Could not create assistant connector key."
+                _assistantConnectorState.update { it.copy(isBusy = false, errorMessage = msg) }
+                showSnackbar(msg)
+            }
+        }
+    }
+
+    fun revokeAssistantConnectorKey() {
+        if (_assistantConnectorState.value.isBusy) return
+        _assistantConnectorState.update { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val res = com.example.data.remote.AssistantConnectorApi.revokeKey()
+                _assistantConnectorState.update { prev ->
+                    prev.copy(
+                        isBusy = false,
+                        hasLoaded = true,
+                        hasKey = false,
+                        keyPrefix = "",
+                        createdAtMillis = 0L,
+                        lastUsedAtMillis = 0L,
+                        endpointUrl = res.endpointUrl,
+                        justCreatedKey = "",
+                        errorMessage = null
+                    )
+                }
+                showSnackbar("Assistant connector key revoked")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Could not revoke assistant connector key."
+                _assistantConnectorState.update { it.copy(isBusy = false, errorMessage = msg) }
+                showSnackbar(msg)
+            }
+        }
+    }
+
+    fun hideAssistantConnectorKey() {
+        _assistantConnectorState.update { it.copy(justCreatedKey = "") }
+    }
+
+    fun showCopiedFeedback(message: String) {
+        showSnackbar(message)
     }
 
     fun selectTab(tab: AppTab) {

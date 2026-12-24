@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -40,6 +45,8 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
@@ -73,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +96,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -104,6 +113,7 @@ import com.example.reminders.ClassReminderScheduler
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.AppUpdateUiState
+import com.example.ui.AssistantConnectorUiState
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
@@ -121,12 +131,20 @@ import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 import com.example.widgets.DueTodayWidgetUpdater
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun AccountCoursesScreen(
     uiState: MainUiState,
     geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
+    assistantConnectorState: AssistantConnectorUiState = AssistantConnectorUiState(),
+    onLoadAssistantConnectorStatus: () -> Unit = {},
+    onCreateOrRotateAssistantKey: () -> Unit = {},
+    onRevokeAssistantKey: () -> Unit = {},
+    onHideAssistantKey: () -> Unit = {},
+    onNotifyCopied: (String) -> Unit = {},
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDownload: (String) -> Unit,
     onSyncNow: () -> Unit,
@@ -150,6 +168,11 @@ fun AccountCoursesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(uiState.signedInEmail) {
+        if (uiState.signedInEmail.isNotBlank()) {
+            onLoadAssistantConnectorStatus()
+        }
+    }
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showLinkPasswordDialog by remember { mutableStateOf(false) }
@@ -1185,6 +1208,25 @@ fun AccountCoursesScreen(
             }
         }
 
+        // Private Read-Only Assistant Connector Card (mirrors Web Account -> Assistant connector)
+        item(key = "assistant_connector_card", contentType = "settings_card") {
+            AssistantConnectorCard(
+                state = assistantConnectorState,
+                isSignedIn = uiState.signedInEmail.isNotBlank(),
+                onCreateOrRotateKey = onCreateOrRotateAssistantKey,
+                onRevokeKey = onRevokeAssistantKey,
+                onHideKey = onHideAssistantKey,
+                onCopyKey = { key ->
+                    copyTextToClipboard(context, "DueToday Assistant Key", key, sensitive = true)
+                    onNotifyCopied("Copied read-only assistant key")
+                },
+                onCopyEndpoint = { url ->
+                    copyTextToClipboard(context, "DueToday Assistant Endpoint", url, sensitive = false)
+                    onNotifyCopied("Copied read-only endpoint URL")
+                }
+            )
+        }
+
         // Assignment Due Reminders Card
         item(key = "assignment_reminders_section", contentType = "section_header") {
             Text(
@@ -1846,3 +1888,360 @@ fun AccountCoursesScreen(
         )
     }
 }
+
+@Composable
+private fun AssistantConnectorCard(
+    state: AssistantConnectorUiState,
+    isSignedIn: Boolean,
+    onCreateOrRotateKey: () -> Unit,
+    onRevokeKey: () -> Unit,
+    onHideKey: () -> Unit,
+    onCopyKey: (String) -> Unit,
+    onCopyEndpoint: (String) -> Unit
+) {
+    val statusLabel = when {
+        !isSignedIn -> "Sign-In Required"
+        state.isLoading && !state.hasLoaded -> "Checking…"
+        state.hasKey -> "Read-Only Active"
+        else -> "Not Created"
+    }
+    val statusContainerColor = when {
+        !isSignedIn -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        state.hasKey -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+    }
+    val statusContentColor = when {
+        !isSignedIn -> MaterialTheme.colorScheme.onSurfaceVariant
+        state.hasKey -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 26.dp,
+                accentColor = MaterialTheme.colorScheme.primary,
+                elevation = 2.dp
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Assistant connector",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Private read-only JSON endpoint",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = statusContainerColor
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusContentColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Create a personal read-only API key so your assistant (such as Tofu) can read your classes, assignments, and today/focus summary without a browser. Only your own DueToday data is returned, your Canvas token is never included or exposed, and you can revoke or rotate the key anytime.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!state.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = state.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            if (state.justCreatedKey.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Copy your new key now — it is shown only once",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "DueToday only stores a one-way SHA-256 hash server-side and never saves this key on your device. If you close this card without copying it, create a new key to rotate it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = state.justCreatedKey,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                        Text(
+                            text = "GET ${state.endpointUrl}\nHeader: Authorization: Bearer <key>",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onCopyKey(state.justCreatedKey) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy Key", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(
+                                onClick = { onCopyEndpoint(state.endpointUrl) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Link,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy URL", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        TextButton(
+                            onClick = onHideKey,
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VisibilityOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Hide Key")
+                        }
+                    }
+                }
+            } else if (state.hasKey) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val maskedPrefix = state.keyPrefix.ifBlank { "dt_ro_..." }
+                        val createdLabel = formatAssistantTimestamp(state.createdAtMillis)
+                        val lastUsedLabel = formatAssistantTimestamp(state.lastUsedAtMillis)
+                        Text(
+                            text = buildString {
+                                append("Active key: ")
+                                append(maskedPrefix)
+                                if (createdLabel != null) {
+                                    append(" · Created ")
+                                    append(createdLabel)
+                                }
+                                append(" · ")
+                                append(if (lastUsedLabel != null) "Last used $lastUsedLabel" else "Not used yet")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Endpoint: GET ${state.endpointUrl}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (isSignedIn) {
+                Button(
+                    onClick = onCreateOrRotateKey,
+                    enabled = !state.isBusy && !(state.isLoading && !state.hasLoaded),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (state.isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = when {
+                            state.isBusy -> "Updating…"
+                            state.hasKey -> "Rotate Key (Replaces Old)"
+                            else -> "Create Read-Only Key"
+                        }
+                    )
+                }
+
+                if (state.hasKey) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onCopyEndpoint(state.endpointUrl) },
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy Endpoint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onRevokeKey,
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Revoke Key", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatAssistantTimestamp(millis: Long): String? {
+    if (millis <= 0L) return null
+    return runCatching {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+    }.getOrNull()
+}
+
+private fun copyTextToClipboard(
+    context: Context,
+    label: String,
+    value: String,
+    sensitive: Boolean
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val clip = ClipData.newPlainText(label, value)
+    if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
+}
+

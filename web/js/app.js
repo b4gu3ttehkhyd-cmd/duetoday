@@ -96,7 +96,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=109';
+import { renderLandingHub } from './landing.js?v=110';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,

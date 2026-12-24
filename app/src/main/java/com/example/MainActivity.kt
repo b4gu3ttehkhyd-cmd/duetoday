@@ -143,6 +143,7 @@ import com.example.data.security.SecureCredentialsStore
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.ui.AppTab
 import com.example.ui.AppUpdateUiState
+import com.example.ui.AssistantConnectorUiState
 import com.example.ui.CourseVisibilityTab
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
@@ -572,6 +573,7 @@ fun DueTodayApp(
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val assistantConnectorState by viewModel.assistantConnectorState.collectAsStateWithLifecycle()
     val assignmentExtrasState by viewModel.assignmentExtrasState.collectAsStateWithLifecycle()
     val reducedMotion = rememberReducedMotionEnabled()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -942,6 +944,7 @@ fun DueTodayApp(
                                 uiState = uiState,
                                 geminiState = geminiState,
                                 appUpdateState = appUpdateState,
+                                assistantConnectorState = assistantConnectorState,
                                 viewModel = viewModel,
                                 onLaunchScheduleImport = launchSchedulePhotoPicker,
                                 onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
@@ -1341,6 +1344,7 @@ private fun MainTabContent(
     uiState: MainUiState,
     geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
+    assistantConnectorState: AssistantConnectorUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
     onConnectOrSyncWorkspace: () -> Unit,
@@ -1573,6 +1577,12 @@ private fun MainTabContent(
                             uiState = uiState,
                             geminiState = geminiState,
                             appUpdateState = appUpdateState,
+                            assistantConnectorState = assistantConnectorState,
+                            onLoadAssistantConnectorStatus = { viewModel.loadAssistantConnectorStatus() },
+                            onCreateOrRotateAssistantKey = { viewModel.createOrRotateAssistantConnectorKey() },
+                            onRevokeAssistantKey = { viewModel.revokeAssistantConnectorKey() },
+                            onHideAssistantKey = { viewModel.hideAssistantConnectorKey() },
+                            onNotifyCopied = { viewModel.showCopiedFeedback(it) },
                             onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
                             onOpenUpdateDownload = onOpenUpdateDownload,
                             onSyncNow = { viewModel.syncCanvas() },
