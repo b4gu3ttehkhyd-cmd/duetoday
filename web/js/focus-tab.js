@@ -538,7 +538,7 @@ export function renderFocusTab(
     reveal(
       el(
         'section',
-        { className: 'card stack-md', 'aria-label': 'Focus goal' },
+        { className: 'card stack-md focus-goal-card', 'aria-label': 'Focus goal' },
         el(
           'div',
           { className: 'row-between' },
@@ -717,7 +717,23 @@ export function renderFocusTab(
             'aria-checked': String(focusState.soundEnabled),
             'aria-label': 'Completion chime',
             className: `switch${focusState.soundEnabled ? ' on' : ''}`,
-            onClick: () => onToggleSound(!focusState.soundEnabled)
+            onClick: (e) => {
+              const btn = e.currentTarget;
+              const nextVal = !focusState.soundEnabled;
+              const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              if (!btn || reduced) {
+                onToggleSound(nextVal);
+                return;
+              }
+              if (btn.dataset.switching === '1') return;
+              btn.dataset.switching = '1';
+              btn.classList.toggle('on', nextVal);
+              btn.setAttribute('aria-checked', String(nextVal));
+              window.setTimeout(() => {
+                btn.dataset.switching = '0';
+                onToggleSound(nextVal);
+              }, 280);
+            }
           })
         ),
         el(
@@ -730,7 +746,23 @@ export function renderFocusTab(
             'aria-checked': String(focusState.autoStartBreak),
             'aria-label': 'Auto-start breaks',
             className: `switch${focusState.autoStartBreak ? ' on' : ''}`,
-            onClick: () => onToggleAutoBreak(!focusState.autoStartBreak)
+            onClick: (e) => {
+              const btn = e.currentTarget;
+              const nextVal = !focusState.autoStartBreak;
+              const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              if (!btn || reduced) {
+                onToggleAutoBreak(nextVal);
+                return;
+              }
+              if (btn.dataset.switching === '1') return;
+              btn.dataset.switching = '1';
+              btn.classList.toggle('on', nextVal);
+              btn.setAttribute('aria-checked', String(nextVal));
+              window.setTimeout(() => {
+                btn.dataset.switching = '0';
+                onToggleAutoBreak(nextVal);
+              }, 280);
+            }
           })
         )
       ),

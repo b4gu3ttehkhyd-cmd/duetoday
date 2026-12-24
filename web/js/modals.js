@@ -3226,7 +3226,21 @@ export function renderCourseVisibilityModal({
               className: `switch${isActive ? ' on' : ''}`,
               onClick: (e) => {
                 e.stopPropagation();
-                toggleGrade();
+                const btn = e.currentTarget;
+                const nextVal = !isActive;
+                const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (!btn || reduced) {
+                  toggleGrade();
+                  return;
+                }
+                if (btn.dataset.switching === '1') return;
+                btn.dataset.switching = '1';
+                btn.classList.toggle('on', nextVal);
+                btn.setAttribute('aria-checked', String(nextVal));
+                window.setTimeout(() => {
+                  btn.dataset.switching = '0';
+                  toggleGrade();
+                }, 260);
               }
             })
           );

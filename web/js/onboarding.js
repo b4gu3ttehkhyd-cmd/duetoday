@@ -408,7 +408,23 @@ function onboardingToggleRow(title, desc, checked, onToggle) {
       'aria-checked': String(Boolean(checked)),
       'aria-label': title,
       className: `switch${checked ? ' on' : ''}`,
-      onClick: () => onToggle(!checked)
+      onClick: (e) => {
+        const btn = e.currentTarget;
+        const nextVal = !checked;
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!btn || reduced) {
+          onToggle(nextVal);
+          return;
+        }
+        if (btn.dataset.switching === '1') return;
+        btn.dataset.switching = '1';
+        btn.classList.toggle('on', nextVal);
+        btn.setAttribute('aria-checked', String(nextVal));
+        window.setTimeout(() => {
+          btn.dataset.switching = '0';
+          onToggle(nextVal);
+        }, 280);
+      }
     })
   );
 }

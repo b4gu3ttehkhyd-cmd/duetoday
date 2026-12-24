@@ -1,19 +1,24 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import com.example.ui.theme.DueTodayMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,9 +34,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -44,36 +51,46 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.PersonalNoteEntity
@@ -483,18 +500,25 @@ private fun FocusDialCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalButton(
                         onClick = { onAdjustMinutes(-5) },
                         enabled = !focusState.isRunning,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(44.dp)
+                            .widthIn(min = 50.dp)
                             .testTag("focus_minus_5_button")
                     ) {
-                        Text(text = "-5m", style = MonoBadgeStyle)
+                        Text(
+                            text = "-5m",
+                            style = MonoBadgeStyle.copy(fontSize = 12.sp),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     Row(
@@ -503,34 +527,75 @@ private fun FocusDialCard(
                     ) {
                         focusState.mode.presets.forEach { preset ->
                             val selected = focusState.currentConfiguredMinutes == preset
-                            FilterChip(
-                                selected = selected,
-                                enabled = !focusState.isRunning,
+                            val chipBg = if (selected) {
+                                accentColor
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                            }
+                            val chipContent = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                            val chipBorder = if (selected) {
+                                accentColor
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                            }
+                            Surface(
                                 onClick = { onSelectPresetMinutes(preset) },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.focus_minutes_chip, preset),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
+                                enabled = !focusState.isRunning,
+                                shape = RoundedCornerShape(14.dp),
+                                color = chipBg,
+                                contentColor = chipContent,
+                                border = BorderStroke(1.dp, chipBorder),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(44.dp)
                                     .testTag("focus_preset_chip_$preset")
-                            )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.focus_minutes_chip, preset),
+                                        style = MonoBadgeStyle.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                        ),
+                                        color = if (!focusState.isRunning) {
+                                            chipContent
+                                        } else {
+                                            chipContent.copy(alpha = 0.48f)
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                     }
 
                     FilledTonalButton(
                         onClick = { onAdjustMinutes(5) },
                         enabled = !focusState.isRunning,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(44.dp)
+                            .widthIn(min = 50.dp)
                             .testTag("focus_plus_5_button")
                     ) {
-                        Text(text = "+5m", style = MonoBadgeStyle)
+                        Text(
+                            text = "+5m",
+                            style = MonoBadgeStyle.copy(fontSize = 12.sp),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -551,6 +616,11 @@ private fun FocusTaskLinkerCard(
 ) {
     var customDraft by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
+    val chipRowState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val canScrollLeft by remember { derivedStateOf { chipRowState.canScrollBackward } }
+    val canScrollRight by remember { derivedStateOf { chipRowState.canScrollForward } }
 
     Box(
         modifier = modifier
@@ -640,66 +710,102 @@ private fun FocusTaskLinkerCard(
             }
 
             if (openTasks.isNotEmpty() || activeNotes.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    items(
-                        items = openTasks,
-                        key = { "focus_pick_item_${it.id}" }
-                    ) { item ->
-                        val selected = focusState.linkedTaskId == "item:${item.id}"
-                        FilterChip(
-                            selected = selected,
-                            onClick = { if (selected) onClearGoal() else onLinkItem(item) },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(courseAccentColor(item.courseColorIndex))
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = item.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp)
-                                )
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("focus_task_chip_${item.id}")
-                        )
+                    LazyRow(
+                        state = chipRowState,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(
+                            start = 2.dp,
+                            end = if (canScrollRight) 44.dp else 4.dp,
+                            top = 2.dp,
+                            bottom = 2.dp
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                val w = size.width
+                                if (w > 1f && (canScrollLeft || canScrollRight)) {
+                                    val leftStop = if (canScrollLeft) (24.dp.toPx() / w).coerceIn(0f, 0.25f) else 0f
+                                    val rightStop = if (canScrollRight) (1f - (44.dp.toPx() / w).coerceIn(0f, 0.35f)) else 1f
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0f to if (canScrollLeft) Color.Transparent else Color.Black,
+                                            leftStop to Color.Black,
+                                            rightStop to Color.Black,
+                                            1f to if (canScrollRight) Color.Transparent else Color.Black
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            }
+                    ) {
+                        items(
+                            items = openTasks,
+                            key = { "focus_pick_item_${it.id}" }
+                        ) { item ->
+                            val selected = focusState.linkedTaskId == "item:${item.id}"
+                            FocusGlassGoalPill(
+                                label = item.title,
+                                dotColor = courseAccentColor(item.courseColorIndex),
+                                selected = selected,
+                                onClick = { if (selected) onClearGoal() else onLinkItem(item) },
+                                modifier = Modifier.testTag("focus_task_chip_${item.id}")
+                            )
+                        }
+                        items(
+                            items = activeNotes,
+                            key = { "focus_pick_note_${it.id}" }
+                        ) { note ->
+                            val selected = focusState.linkedTaskId == "note:${note.id}"
+                            FocusGlassGoalPill(
+                                label = note.title,
+                                dotColor = courseAccentColor(note.colorIndex),
+                                selected = selected,
+                                onClick = { if (selected) onClearGoal() else onLinkNote(note) },
+                                modifier = Modifier.testTag("focus_note_chip_${note.id}")
+                            )
+                        }
                     }
-                    items(
-                        items = activeNotes,
-                        key = { "focus_pick_note_${it.id}" }
-                    ) { note ->
-                        val selected = focusState.linkedTaskId == "note:${note.id}"
-                        FilterChip(
-                            selected = selected,
-                            onClick = { if (selected) onClearGoal() else onLinkNote(note) },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(courseAccentColor(note.colorIndex))
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = note.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp)
-                                )
-                            },
+
+                    AnimatedVisibility(
+                        visible = canScrollRight,
+                        enter = fadeIn(animationSpec = tween(160)),
+                        exit = fadeOut(animationSpec = tween(160))
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("focus_note_chip_${note.id}")
-                        )
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clickable {
+                                    coroutineScope.launch {
+                                        chipRowState.animateScrollBy(with(density) { 180.dp.toPx() })
+                                    }
+                                },
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .liquidGlassSurface(
+                                        shape = CircleShape,
+                                        style = GlassSurfaceStyle.BUTTON,
+                                        cornerRadiusDp = 16.dp,
+                                        elevation = 2.dp
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = "Scroll more goals",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -715,25 +821,53 @@ private fun FocusTaskLinkerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = customDraft,
-                    onValueChange = { customDraft = it },
-                    placeholder = { Text(stringResource(R.string.focus_custom_topic_placeholder)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (customDraft.isNotBlank()) {
-                                onSetCustomGoal(customDraft)
-                                customDraft = ""
-                                focusManager.clearFocus()
-                            }
-                        }
-                    ),
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("focus_custom_goal_input")
-                )
+                        .height(44.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (customDraft.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.focus_custom_topic_placeholder),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = customDraft,
+                            onValueChange = { customDraft = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (customDraft.isNotBlank()) {
+                                        onSetCustomGoal(customDraft)
+                                        customDraft = ""
+                                        focusManager.clearFocus()
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("focus_custom_goal_input")
+                        )
+                    }
+                }
                 FilledTonalButton(
                     onClick = {
                         if (customDraft.isNotBlank()) {
@@ -743,14 +877,67 @@ private fun FocusTaskLinkerCard(
                         }
                     },
                     enabled = customDraft.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .height(52.dp)
+                        .height(44.dp)
+                        .widthIn(min = 64.dp)
                         .testTag("focus_custom_goal_submit")
                 ) {
-                    Text(stringResource(R.string.focus_custom_topic_set))
+                    Text(
+                        text = stringResource(R.string.focus_custom_topic_set),
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FocusGlassGoalPill(
+    label: String,
+    dotColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .liquidGlassSurface(
+                shape = CircleShape,
+                style = if (selected) GlassSurfaceStyle.ACCENT_BUTTON else GlassSurfaceStyle.PILL,
+                cornerRadiusDp = 19.dp,
+                accentColor = MaterialTheme.colorScheme.primary,
+                elevation = if (selected) 2.dp else 0.dp
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp)
+        )
     }
 }
 
