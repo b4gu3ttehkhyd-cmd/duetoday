@@ -16834,50 +16834,17 @@ body.swarm-scroll-locked:not(.swarm-revealing-underlay) #lg-gl {
   }
 }
 
-/* ============================================================================
- * ANDROID-ALIGNED FLAT CLEAN WORKSPACE DESIGN LANGUAGE
- * Scoped strictly to .workspace-shell and workspace modals (landing page untouched).
- * Preserves .focus-goal-card (Focusing On) liquid-glass pills/input/Set button
- * and horizontal pill row scroll arrows (.chip-scroll-hint-btn).
- * ============================================================================ */
-
-/* Smooth spring transitions on ALL toggle switches (no conflicting keyframe snap) */
+/* Smooth spring transitions on ALL toggle switches (prevents snap on click/toggle across all widths) */
 .switch {
-  background: color-mix(in srgb, var(--ink) 16%, var(--surface-variant));
-  border: 1px solid var(--border-subtle);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   transition:
+    background 220ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.switch.on,
-body:not(.no-webgl) #app-root .switch.on {
-  background: #2E8B73 !important;
-  border-color: #2E8B73 !important;
-  box-shadow: none !important;
-}
-
-:root[data-theme="light"] .switch,
-:root[data-theme="light"] body:not(.no-webgl) #app-root .switch {
-  background: rgba(14, 14, 18, 0.16);
-  border-color: rgba(14, 14, 18, 0.14);
-  box-shadow: none;
-}
-
-:root[data-theme="light"] .switch.on,
-:root[data-theme="light"] body:not(.no-webgl) #app-root .switch.on {
-  background: #2E8B73 !important;
-  border-color: #2E8B73 !important;
-  box-shadow: none !important;
-}
-
 .switch::after {
-  background: #FFFFFF;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
   transition:
     transform 280ms cubic-bezier(0.34, 1.28, 0.44, 1),
     width 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -16895,439 +16862,458 @@ body:not(.no-webgl) #app-root .switch.on {
   transform: translate3d(17px, -50%, 0);
 }
 
-/* Flat clean Android canvas for workspace only (leaves landing page #lg-bg/#lg-gl untouched) */
-#app-root .workspace-shell {
-  background: var(--bg);
-}
+/* ============================================================================
+ * ANDROID-ALIGNED FLAT CLEAN WORKSPACE DESIGN LANGUAGE (PHONE WIDTH ONLY)
+ * Scoped strictly to <= 743px .workspace-shell and workspace modals.
+ * Desktop, iPad (>= 744px), and the landing page remain completely untouched.
+ * Preserves .focus-goal-card (Focusing On) liquid-glass pills/input/Set button
+ * and horizontal pill row scroll arrows (.chip-scroll-hint-btn).
+ * ============================================================================ */
+@media (max-width: 743px) {
+  #app-root .workspace-shell .switch,
+  #app-root:has(.workspace-shell) ~ #modal-root .switch {
+    background: color-mix(in srgb, var(--ink) 16%, var(--surface-variant));
+    border: 1px solid var(--border-subtle);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 
-/* Flat clean Android cards across workspace (dark #111116 / light #FFFFFF, subtle 1px border, minimal shadow) */
-#app-root .workspace-shell :where(
-  .card,
-  .item-card,
-  .grade-card,
-  .detail-grade-card,
-  .focus-hero-card,
-  .ai-promo-card,
-  .admin-presence-card,
-  .empty-state
-):not(.focus-goal-card):not(.pulse-card):not(.hero-card) {
-  background: var(--surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
-  border-radius: 22px;
-}
+  #app-root .workspace-shell .switch.on,
+  body:not(.no-webgl) #app-root .workspace-shell .switch.on,
+  #app-root:has(.workspace-shell) ~ #modal-root .switch.on {
+    background: #2E8B73 !important;
+    border-color: #2E8B73 !important;
+    box-shadow: none !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell :where(
-  .card,
-  .item-card,
-  .grade-card,
-  .detail-grade-card,
-  .focus-hero-card,
-  .ai-promo-card,
-  .admin-presence-card,
-  .empty-state
-):not(.focus-goal-card):not(.pulse-card):not(.hero-card) {
-  box-shadow: 0 1px 3px rgba(14, 14, 18, 0.06) !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .switch,
+  :root[data-theme="light"] body:not(.no-webgl) #app-root .workspace-shell .switch,
+  :root[data-theme="light"] #app-root:has(.workspace-shell) ~ #modal-root .switch {
+    background: rgba(14, 14, 18, 0.16);
+    border-color: rgba(14, 14, 18, 0.14);
+    box-shadow: none;
+  }
 
-#app-root .workspace-shell :where(.item-card, .grade-card) {
-  border-radius: 18px;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .switch.on,
+  :root[data-theme="light"] body:not(.no-webgl) #app-root .workspace-shell .switch.on,
+  :root[data-theme="light"] #app-root:has(.workspace-shell) ~ #modal-root .switch.on {
+    background: #2E8B73 !important;
+    border-color: #2E8B73 !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell .item-card:hover,
-#app-root .workspace-shell .grade-card:hover {
-  border-color: color-mix(in srgb, var(--primary) 34%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell .switch::after,
+  #app-root:has(.workspace-shell) ~ #modal-root .switch::after {
+    background: #FFFFFF;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  }
 
-#app-root .workspace-shell .item-card.is-missing {
-  border-color: color-mix(in srgb, var(--error) 44%, var(--border-subtle)) !important;
-}
+  /* Flat clean Android canvas for phone workspace only */
+  #app-root .workspace-shell {
+    background: var(--bg);
+  }
 
-#app-root .workspace-shell .item-card.is-late {
-  border-color: color-mix(in srgb, var(--secondary) 44%, var(--border-subtle)) !important;
-}
+  /* Flat clean Android cards across phone workspace */
+  #app-root .workspace-shell :where(
+    .card,
+    .item-card,
+    .grade-card,
+    .detail-grade-card,
+    .focus-hero-card,
+    .ai-promo-card,
+    .admin-presence-card,
+    .empty-state
+  ):not(.focus-goal-card):not(.pulse-card):not(.hero-card) {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
+    border-radius: 22px;
+  }
 
-/* Flat nested/subtle cards & callouts */
-#app-root .workspace-shell :where(
-  .card-subtle,
-  .detail-comment-card,
-  .focus-stat-cell,
-  .info-callout,
-  .course-visibility-row
-) {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-  border-radius: 16px;
-}
+  :root[data-theme="light"] #app-root .workspace-shell :where(
+    .card,
+    .item-card,
+    .grade-card,
+    .detail-grade-card,
+    .focus-hero-card,
+    .ai-promo-card,
+    .admin-presence-card,
+    .empty-state
+  ):not(.focus-goal-card):not(.pulse-card):not(.hero-card) {
+    box-shadow: 0 1px 3px rgba(14, 14, 18, 0.06) !important;
+  }
 
-#app-root .workspace-shell .detail-grade-card.is-graded {
-  background: color-mix(in srgb, var(--tertiary) 14%, var(--surface)) !important;
-  border-color: color-mix(in srgb, var(--tertiary) 36%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell :where(.item-card, .grade-card) {
+    border-radius: 18px;
+  }
 
-#app-root .workspace-shell .detail-grade-card.is-error {
-  background: color-mix(in srgb, var(--error) 14%, var(--surface)) !important;
-  border-color: color-mix(in srgb, var(--error) 36%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell .item-card:hover,
+  #app-root .workspace-shell .grade-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 34%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell .detail-grade-card.is-late {
-  background: color-mix(in srgb, var(--secondary) 14%, var(--surface)) !important;
-  border-color: color-mix(in srgb, var(--secondary) 36%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell .item-card.is-missing {
+    border-color: color-mix(in srgb, var(--error) 44%, var(--border-subtle)) !important;
+  }
 
-/* Flat clean Android Material 3 buttons (no shiny gradients or glossy inner highlights) */
-#app-root .workspace-shell :where(.btn-primary, .focus-play-btn) {
-  background: var(--primary) !important;
-  color: var(--on-primary) !important;
-  border: 1px solid transparent !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2) !important;
-}
+  #app-root .workspace-shell .item-card.is-late {
+    border-color: color-mix(in srgb, var(--secondary) 44%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell :where(.btn-primary, .focus-play-btn):hover:not(:disabled) {
-  filter: brightness(0.95);
-}
+  /* Flat nested/subtle cards & callouts */
+  #app-root .workspace-shell :where(
+    .card-subtle,
+    .detail-comment-card,
+    .focus-stat-cell,
+    .info-callout,
+    .course-visibility-row
+  ) {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    border-radius: 16px;
+  }
 
-#app-root .workspace-shell .btn-tonal:not(.focus-goal-set-btn) {
-  background: var(--surface-variant) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .detail-grade-card.is-graded {
+    background: color-mix(in srgb, var(--tertiary) 14%, var(--surface)) !important;
+    border-color: color-mix(in srgb, var(--tertiary) 36%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell .btn-tonal:not(.focus-goal-set-btn):hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 10%, var(--surface-variant)) !important;
-}
+  #app-root .workspace-shell .detail-grade-card.is-error {
+    background: color-mix(in srgb, var(--error) 14%, var(--surface)) !important;
+    border-color: color-mix(in srgb, var(--error) 36%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell .btn-secondary {
-  background: var(--secondary-container) !important;
-  color: var(--on-secondary-container) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .detail-grade-card.is-late {
+    background: color-mix(in srgb, var(--secondary) 14%, var(--surface)) !important;
+    border-color: color-mix(in srgb, var(--secondary) 36%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell :where(.btn-outline, .icon-btn, .focus-side-btn) {
-  background: var(--surface-variant) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  /* Flat clean Android Material 3 buttons */
+  #app-root .workspace-shell :where(.btn-primary, .focus-play-btn) {
+    background: var(--primary) !important;
+    color: var(--on-primary) !important;
+    border: 1px solid transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2) !important;
+  }
 
-#app-root .workspace-shell :where(.btn-outline, .icon-btn, .focus-side-btn):hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 8%, var(--surface-variant)) !important;
-  border-color: color-mix(in srgb, var(--ink) 20%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell :where(.btn-primary, .focus-play-btn):hover:not(:disabled) {
+    filter: brightness(0.95);
+  }
 
-#app-root .workspace-shell .fab-extended {
-  background: var(--primary) !important;
-  color: var(--on-primary) !important;
-  border: 1px solid transparent !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.34) !important;
-}
+  #app-root .workspace-shell .btn-tonal:not(.focus-goal-set-btn) {
+    background: var(--surface-variant) !important;
+    color: var(--ink) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-/* Flat clean Android pills & chips (Focusing On .focus-goal-card overrides below to keep liquid-glass pills) */
-#app-root .workspace-shell :where(.chip, .ai-model-pill, .ai-prompt-pill, .sync-status-pill, .badge) {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .btn-tonal:not(.focus-goal-set-btn):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 10%, var(--surface-variant)) !important;
+  }
 
-#app-root .workspace-shell .chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]),
-#app-root .workspace-shell .sync-status-pill {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--ink) !important;
-}
+  #app-root .workspace-shell .btn-secondary {
+    background: var(--secondary-container) !important;
+    color: var(--on-secondary-container) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell .chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]):hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 8%, var(--surface-variant)) !important;
-  border-color: color-mix(in srgb, var(--ink) 22%, var(--border-subtle)) !important;
-}
+  #app-root .workspace-shell :where(.btn-outline, .icon-btn, .focus-side-btn) {
+    background: var(--surface-variant) !important;
+    color: var(--ink) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell .chip:is(.selected, .active, [aria-selected="true"], [aria-current="page"]):not(.chip-error):not(.chip-late) {
-  background: var(--primary) !important;
-  color: var(--on-primary) !important;
-  border: 1px solid var(--primary) !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell :where(.btn-outline, .icon-btn, .focus-side-btn):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 8%, var(--surface-variant)) !important;
+    border-color: color-mix(in srgb, var(--ink) 20%, var(--border-subtle)) !important;
+  }
 
-/* Keep horizontal pill row scroll arrow crisp & visible over flat cards */
-#app-root .workspace-shell .chip-scroll-hint-btn {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--ink) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+  #app-root .workspace-shell .fab-extended {
+    background: var(--primary) !important;
+    color: var(--on-primary) !important;
+    border: 1px solid transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.34) !important;
+  }
 
-/* Preserve the Focusing On card (.focus-goal-card) as-is: liquid-glass pills, normal-height input & smaller Set button */
-#app-root .workspace-shell .focus-goal-card {
-  background: var(--surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
-  border-radius: 22px;
-}
+  /* Flat clean Android pills & chips (Focusing On .focus-goal-card overrides below to keep liquid-glass pills) */
+  #app-root .workspace-shell :where(.chip, .ai-model-pill, .ai-prompt-pill, .sync-status-pill, .badge) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .focus-goal-card {
-  box-shadow: 0 1px 3px rgba(14, 14, 18, 0.06) !important;
-}
+  #app-root .workspace-shell .chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]),
+  #app-root .workspace-shell .sync-status-pill {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--ink) !important;
+  }
 
-#app-root .workspace-shell .focus-goal-card .chip {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.05) 100%
-  ) !important;
-  border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  backdrop-filter: blur(16px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 4px 12px -4px rgba(0, 0, 0, 0.32) !important;
-  color: var(--ink) !important;
-}
+  #app-root .workspace-shell .chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 8%, var(--surface-variant)) !important;
+    border-color: color-mix(in srgb, var(--ink) 22%, var(--border-subtle)) !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .focus-goal-card .chip {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(240, 240, 248, 0.68) 100%
-  ) !important;
-  border: 1px solid rgba(14, 14, 18, 0.14) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 3px 10px -4px rgba(14, 14, 18, 0.14) !important;
-}
+  #app-root .workspace-shell .chip:is(.selected, .active, [aria-selected="true"], [aria-current="page"]):not(.chip-error):not(.chip-late) {
+    background: var(--primary) !important;
+    color: var(--on-primary) !important;
+    border: 1px solid var(--primary) !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell .focus-goal-card .chip.selected {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--primary) 92%, #ffffff 8%) 0%,
-    var(--primary) 100%
-  ) !important;
-  color: var(--on-primary) !important;
-  border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.4)) !important;
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.42),
-    0 6px 16px -4px color-mix(in srgb, var(--primary) 30%, transparent) !important;
-}
+  /* Keep horizontal pill row scroll arrow crisp & visible over flat cards */
+  #app-root .workspace-shell .chip-scroll-hint-btn {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--ink) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 
-#app-root .workspace-shell .focus-goal-card .chip-scroll-hint-btn {
-  background: rgba(255, 255, 255, 0.12) !important;
-  border: 1px solid rgba(255, 255, 255, 0.24) !important;
-  backdrop-filter: blur(14px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(180%) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    0 4px 12px rgba(0, 0, 0, 0.28) !important;
-}
+  /* Preserve the Focusing On card (.focus-goal-card): liquid-glass pills, normal-height input & smaller Set button */
+  #app-root .workspace-shell .focus-goal-card {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
+    border-radius: 22px;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .focus-goal-card .chip-scroll-hint-btn {
-  background: rgba(255, 255, 255, 0.88) !important;
-  border: 1px solid rgba(14, 14, 18, 0.14) !important;
-  box-shadow: 0 3px 10px rgba(14, 14, 18, 0.12) !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .focus-goal-card {
+    box-shadow: 0 1px 3px rgba(14, 14, 18, 0.06) !important;
+  }
 
-#app-root .workspace-shell .focus-goal-card .focus-goal-set-btn {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--ink) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .focus-goal-card .chip {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.05) 100%
+    ) !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    backdrop-filter: blur(16px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      0 4px 12px -4px rgba(0, 0, 0, 0.32) !important;
+    color: var(--ink) !important;
+  }
 
-/* Flat clean Android segmented controls, day strip, and smooth sliding thumb */
-#app-root .workspace-shell :where(.segmented-control, .admin-seg-tabs, .day-strip) {
-  background: var(--surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .focus-goal-card .chip {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(240, 240, 248, 0.68) 100%
+    ) !important;
+    border: 1px solid rgba(14, 14, 18, 0.14) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 3px 10px -4px rgba(14, 14, 18, 0.14) !important;
+  }
 
-#app-root .workspace-shell .lg-slider-ready > .lg-seg-thumb {
-  background: color-mix(in srgb, var(--ink) 12%, var(--surface-variant)) !important;
-  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2) !important;
-}
+  #app-root .workspace-shell .focus-goal-card .chip.selected {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--primary) 92%, #ffffff 8%) 0%,
+      var(--primary) 100%
+    ) !important;
+    color: var(--on-primary) !important;
+    border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.4)) !important;
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.42),
+      0 6px 16px -4px color-mix(in srgb, var(--primary) 30%, transparent) !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .lg-slider-ready > .lg-seg-thumb {
-  background: #FFFFFF !important;
-  border: 1px solid rgba(14, 14, 18, 0.10) !important;
-  box-shadow: 0 1px 4px rgba(14, 14, 18, 0.10) !important;
-}
+  #app-root .workspace-shell .focus-goal-card .chip-scroll-hint-btn {
+    background: rgba(255, 255, 255, 0.12) !important;
+    border: 1px solid rgba(255, 255, 255, 0.24) !important;
+    backdrop-filter: blur(14px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(180%) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.36),
+      0 4px 12px rgba(0, 0, 0, 0.28) !important;
+  }
 
-#app-root .workspace-shell .lg-slider-ready.is-dragging > .lg-seg-thumb {
-  border-color: color-mix(in srgb, var(--primary) 32%, var(--border-subtle)) !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .focus-goal-card .chip-scroll-hint-btn {
+    background: rgba(255, 255, 255, 0.88) !important;
+    border: 1px solid rgba(14, 14, 18, 0.14) !important;
+    box-shadow: 0 3px 10px rgba(14, 14, 18, 0.12) !important;
+  }
 
-/* Flat clean inputs in workspace */
-#app-root .workspace-shell :where(.input, textarea.input, select.input) {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  border-radius: 14px;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .focus-goal-card .focus-goal-set-btn {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--ink) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell :where(.input, textarea.input, select.input):focus {
-  border-color: var(--primary) !important;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent) !important;
-}
+  /* Flat clean Android segmented controls, day strip, and smooth sliding thumb */
+  #app-root .workspace-shell :where(.segmented-control, .admin-seg-tabs, .day-strip) {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-/* Android-aligned workspace headers & typography rhythm */
-#app-root .workspace-shell .page-title,
-#app-root .workspace-shell .heading-xl,
-#app-root .workspace-shell .heading-lg {
-  font-family: var(--font-display);
-  letter-spacing: -0.025em;
-  font-weight: 700;
-}
+  #app-root .workspace-shell .lg-slider-ready > .lg-seg-thumb {
+    background: color-mix(in srgb, var(--ink) 12%, var(--surface-variant)) !important;
+    border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+  }
 
-#app-root .workspace-shell .mobile-topbar {
-  background: color-mix(in srgb, var(--bg) 94%, transparent) !important;
-  border-bottom: 1px solid var(--border-subtle) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
-  box-shadow: none !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .lg-slider-ready > .lg-seg-thumb {
+    background: #FFFFFF !important;
+    border: 1px solid rgba(14, 14, 18, 0.10) !important;
+    box-shadow: 0 1px 4px rgba(14, 14, 18, 0.10) !important;
+  }
 
-/* Flat clean Desktop Navigation Rail adapted to Android palette */
-#app-root .workspace-shell .desktop-rail {
-  background: var(--surface) !important;
-  border-right: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  #app-root .workspace-shell .lg-slider-ready.is-dragging > .lg-seg-thumb {
+    border-color: color-mix(in srgb, var(--primary) 32%, var(--border-subtle)) !important;
+  }
 
-#app-root .workspace-shell .rail-slider-track {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  padding: 2px 0 !important;
-}
+  /* Flat clean inputs in phone workspace */
+  #app-root .workspace-shell :where(.input, textarea.input, select.input) {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: 14px;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-#app-root .workspace-shell .lg-slider-ready.is-vertical > .lg-seg-thumb {
-  background: color-mix(in srgb, var(--ink) 10%, var(--surface-variant)) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-  border-radius: 14px;
-}
+  #app-root .workspace-shell :where(.input, textarea.input, select.input):focus {
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent) !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .lg-slider-ready.is-vertical > .lg-seg-thumb {
-  background: var(--surface-variant) !important;
-  border-color: rgba(14, 14, 18, 0.08) !important;
-}
+  /* Android-aligned phone workspace headers & typography rhythm */
+  #app-root .workspace-shell .page-title,
+  #app-root .workspace-shell .heading-xl,
+  #app-root .workspace-shell .heading-lg {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    font-weight: 700;
+  }
 
-/* Flat clean Mobile Bottom Navigation Dock matching Android LiquidGlassBottomNav */
-#app-root .workspace-shell .lg-dock {
-  background: rgba(17, 17, 22, 0.94) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45) !important;
-}
+  #app-root .workspace-shell .mobile-topbar {
+    background: color-mix(in srgb, var(--bg) 94%, transparent) !important;
+    border-bottom: 1px solid var(--border-subtle) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    box-shadow: none !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .lg-dock {
-  background: rgba(255, 255, 255, 0.95) !important;
-  border: 1px solid rgba(14, 14, 18, 0.10) !important;
-  box-shadow: 0 8px 22px -6px rgba(14, 14, 18, 0.14) !important;
-}
+  /* Flat clean Mobile Bottom Navigation Dock matching Android LiquidGlassBottomNav */
+  #app-root .workspace-shell .lg-dock {
+    background: rgba(17, 17, 22, 0.94) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45) !important;
+  }
 
-#app-root .workspace-shell .lg-dock-bubble {
-  background: rgba(255, 255, 255, 0.14) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .lg-dock {
+    background: rgba(255, 255, 255, 0.95) !important;
+    border: 1px solid rgba(14, 14, 18, 0.10) !important;
+    box-shadow: 0 8px 22px -6px rgba(14, 14, 18, 0.14) !important;
+  }
 
-:root[data-theme="light"] #app-root .workspace-shell .lg-dock-bubble {
-  background: rgba(14, 14, 18, 0.08) !important;
-  border: 1px solid rgba(14, 14, 18, 0.08) !important;
-}
+  #app-root .workspace-shell .lg-dock-bubble {
+    background: rgba(255, 255, 255, 0.14) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-/* Flat clean Workspace Modals & Detail Overlays (only when workspace is open; landing modals untouched) */
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet,
-#app-root .workspace-shell .note-detail-overlay {
-  background: var(--surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.48) !important;
-}
+  :root[data-theme="light"] #app-root .workspace-shell .lg-dock-bubble {
+    background: rgba(14, 14, 18, 0.08) !important;
+    border: 1px solid rgba(14, 14, 18, 0.08) !important;
+  }
 
-#app-root .workspace-shell .note-detail-overlay {
-  background: var(--bg) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
+  /* Flat clean Phone Workspace Modals & Detail Overlays */
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.48) !important;
+  }
 
-:root[data-theme="light"] #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet {
-  box-shadow: 0 16px 38px -10px rgba(14, 14, 18, 0.18) !important;
-}
+  #app-root .workspace-shell .note-detail-overlay {
+    background: var(--bg) !important;
+    border: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.card, .card-subtle, .info-callout, .course-visibility-row) {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-}
+  :root[data-theme="light"] #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet {
+    box-shadow: 0 16px 38px -10px rgba(14, 14, 18, 0.18) !important;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.input, textarea.input, select.input) {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-  border-radius: 14px;
-}
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.card, .card-subtle, .info-callout, .course-visibility-row) {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: none !important;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .btn-primary {
-  background: var(--primary) !important;
-  color: var(--on-primary) !important;
-  border: 1px solid transparent !important;
-  box-shadow: none !important;
-}
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.input, textarea.input, select.input) {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: none !important;
+    border-radius: 14px;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.btn-tonal, .btn-outline, .icon-btn) {
-  background: var(--surface-variant) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-}
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .btn-primary {
+    background: var(--primary) !important;
+    color: var(--on-primary) !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .segmented-control {
-  background: var(--surface-variant) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-}
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet :where(.btn-tonal, .btn-outline, .icon-btn) {
+    background: var(--surface-variant) !important;
+    color: var(--ink) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: none !important;
+  }
 
-#app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .lg-slider-ready > .lg-seg-thumb {
-  background: var(--surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .segmented-control {
+    background: var(--surface-variant) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: none !important;
+  }
+
+  #app-root:has(.workspace-shell) ~ #modal-root .modal-sheet .lg-slider-ready > .lg-seg-thumb {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -17353,5 +17339,6 @@ body:not(.no-webgl) #app-root .switch.on {
     transition: none !important;
   }
 }
+
 
 
