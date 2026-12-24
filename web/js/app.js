@@ -7346,7 +7346,18 @@ function renderReminderPreferencesCard() {
 }
 
 function getAssistantConnectorBaseUrl() {
-  return String(getCanvasProxyUrl() || '').trim().replace(/\/+$/, '');
+  const raw = String(getCanvasProxyUrl() || '').trim();
+  if (!raw) return '';
+  try {
+    const base = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined;
+    const parsed = new URL(raw, base);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to stripping any trailing slashes below
+  }
+  return raw.replace(/\/+$/, '');
 }
 
 async function callAssistantKeyApi(method, pathSuffix = '/assistant/key') {
