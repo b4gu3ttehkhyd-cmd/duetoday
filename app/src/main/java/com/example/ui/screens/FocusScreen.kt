@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -772,7 +771,7 @@ private fun FocusTaskLinkerCard(
                         }
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = canScrollRight,
                         enter = fadeIn(animationSpec = tween(160)),
                         exit = fadeOut(animationSpec = tween(160))
