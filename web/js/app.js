@@ -119,7 +119,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=110';
+} from './modals.js?v=111';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
 import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
 import {
@@ -127,8 +127,8 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=5';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=21';
-import { renderOnboardingWizardModal } from './onboarding.js?v=4';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=22';
+import { renderOnboardingWizardModal } from './onboarding.js?v=5';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -159,13 +159,13 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=58';
+} from './focus-tab.js?v=59';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=121';
+} from './liquid-glass-nav.js?v=122';
 import {
   markScrollReveal,
   markStaggerItem,
@@ -180,7 +180,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=115';
+} from './theme-studio.js?v=116';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import {
   renderAssignmentDetailScreen,
@@ -723,14 +723,10 @@ function animateSwitchToggle(event, nextChecked, commitFn) {
   btn.dataset.switching = '1';
   btn.classList.toggle('on', nextChecked);
   btn.setAttribute('aria-checked', String(nextChecked));
-  btn.classList.remove('is-animating', 'is-flipping-on', 'is-flipping-off');
-  void btn.offsetWidth;
-  btn.classList.add('is-animating', nextChecked ? 'is-flipping-on' : 'is-flipping-off');
 
   return new Promise((resolve) => {
     window.setTimeout(async () => {
       btn.dataset.switching = '0';
-      btn.classList.remove('is-animating', 'is-flipping-on', 'is-flipping-off');
       try {
         await commitFn();
       } catch (err) {
@@ -742,7 +738,7 @@ function animateSwitchToggle(event, nextChecked, commitFn) {
       } finally {
         resolve();
       }
-    }, 240);
+    }, 290);
   });
 }
 

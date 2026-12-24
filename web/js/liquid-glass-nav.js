@@ -512,10 +512,15 @@ function createLiquidGlassStageController() {
     };
 
     const hasDetailOverlay = Boolean(appRoot.querySelector('.note-detail-overlay:not(.closing)'));
+    const isPhoneOrTabletWorkspace =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(max-width: 1024px)').matches;
 
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
+        (isPhoneOrTabletWorkspace && node.closest('.workspace-shell')) ||
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
         node.closest('.note-detail-overlay.closing') ||
@@ -1747,10 +1752,21 @@ function createLiquidGlassNavController(tabs) {
     });
   });
 
+  let lastObservedDockWidth = dock.clientWidth || 0;
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => {
       bgDirty = true;
-      if (measureTabGeometry(false) && !dragging && !dockWheelActive && !dockWheelSettling) {
+      const curDockWidth = dock.clientWidth || 0;
+      const dockResized = Math.abs(curDockWidth - lastObservedDockWidth) >= 2;
+      lastObservedDockWidth = curDockWidth;
+      if (
+        measureTabGeometry(false) &&
+        dockResized &&
+        !dragging &&
+        !dockWheelActive &&
+        !dockWheelSettling &&
+        Math.abs(tx - x) <= 0.5
+      ) {
         x = tx;
         w = tw;
       }
@@ -2808,7 +2824,8 @@ function attachLiquidGlassSlider(track) {
     }
   }
 
-  // Re-measure cleanly on viewport/layout resizes
+  // Re-measure cleanly on genuine viewport/layout resizes without killing active spring glides
+  let lastObservedTrackSize = isVertical ? track.clientHeight || 0 : track.clientWidth || 0;
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
       if (!track.isConnected) {
@@ -2817,6 +2834,9 @@ function attachLiquidGlassSlider(track) {
         return;
       }
       if (!dragging && !sliderWheelMemory.get(sliderId)?.active && !wheelSettling) {
+        const curTrackSize = isVertical ? track.clientHeight || 0 : track.clientWidth || 0;
+        const sizeChanged = Math.abs(curTrackSize - lastObservedTrackSize) >= 2;
+        lastObservedTrackSize = curTrackSize;
         syncLensLayout();
         const g = getButtonGeom(activeIdx);
         if (g) {
@@ -2825,11 +2845,13 @@ function attachLiquidGlassSlider(track) {
           if (!initialized) {
             measureTarget(true);
             startLoop();
-          } else {
+          } else if (sizeChanged && !raf && Math.abs(tx - x) <= 0.5 && Math.abs(tw - w) <= 0.5) {
             x = tx;
             w = tw;
             applyThumbTransform();
             saveState(activeIdx);
+          } else if (Math.abs(tx - x) > 0.5 || Math.abs(tw - w) > 0.5) {
+            startLoop();
           }
         }
       }
