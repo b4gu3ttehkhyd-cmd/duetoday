@@ -1281,6 +1281,16 @@ async function resolveWorkerAdminContext(env, options = {}) {
   };
 }
 
+function normalizeWorkerPathname(rawPathname) {
+  return String(rawPathname || '/').replace(/\/+$/, '') || '/';
+}
+
+function matchesAssistantRouteSuffix(pathname, suffix) {
+  const normalized = normalizeWorkerPathname(pathname);
+  if (normalized.length > MAX_PATH_LENGTH || normalized.includes('..')) return false;
+  return normalized === suffix || normalized.endsWith(suffix);
+}
+
 async function handleAssistantKeyManageRequest(request, env, cors, origin, options = {}) {
   if (origin && !getAllowedOrigins(env).includes(origin)) {
     return jsonResponse({ error: 'Origin is not allowed.' }, 403, cors);
@@ -1288,7 +1298,7 @@ async function handleAssistantKeyManageRequest(request, env, cors, origin, optio
 
   const incomingUrl = new URL(request.url);
   const method = request.method.toUpperCase();
-  const isRevokeAlias = incomingUrl.pathname === '/assistant/key/revoke';
+  const isRevokeAlias = matchesAssistantRouteSuffix(incomingUrl.pathname, '/assistant/key/revoke');
   if (isRevokeAlias && method !== 'POST') {
     return jsonResponse({ error: 'Use POST for /assistant/key/revoke.' }, 405, cors);
   }
@@ -1690,11 +1700,17 @@ export default {
       return handleAppCheckTokenRequest(request, env, cors, origin);
     }
 
-    if (incomingUrl.pathname === '/assistant/key' || incomingUrl.pathname === '/assistant/key/revoke') {
+    if (
+      matchesAssistantRouteSuffix(incomingUrl.pathname, '/assistant/key') ||
+      matchesAssistantRouteSuffix(incomingUrl.pathname, '/assistant/key/revoke')
+    ) {
       return handleAssistantKeyManageRequest(request, env, cors, origin);
     }
 
-    if (incomingUrl.pathname === '/v1/assistant/summary' || incomingUrl.pathname === '/assistant/summary') {
+    if (
+      matchesAssistantRouteSuffix(incomingUrl.pathname, '/v1/assistant/summary') ||
+      matchesAssistantRouteSuffix(incomingUrl.pathname, '/assistant/summary')
+    ) {
       return handleAssistantReadRequest(request, env, cors);
     }
 
